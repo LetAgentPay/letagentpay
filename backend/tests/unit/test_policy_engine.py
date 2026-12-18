@@ -1,6 +1,6 @@
 """Unit tests for policy engine — no DB or HTTP, pure logic."""
 
-from datetime import UTC, datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -133,7 +133,7 @@ class TestCheckSchedule:
     def test_within_window(self, mock_dt):
         from app.schemas import Schedule
 
-        mock_dt.now.return_value = datetime(2026, 3, 16, 14, 0, tzinfo=timezone.utc)
+        mock_dt.now.return_value = datetime(2026, 3, 16, 14, 0, tzinfo=UTC)
         mock_dt.side_effect = lambda *a, **kw: datetime(*a, **kw)
         policy = Policy(
             schedule=Schedule(
@@ -148,7 +148,7 @@ class TestCheckSchedule:
     def test_outside_window(self, mock_dt):
         from app.schemas import Schedule
 
-        mock_dt.now.return_value = datetime(2026, 3, 16, 3, 0, tzinfo=timezone.utc)
+        mock_dt.now.return_value = datetime(2026, 3, 16, 3, 0, tzinfo=UTC)
         mock_dt.side_effect = lambda *a, **kw: datetime(*a, **kw)
         policy = Policy(
             schedule=Schedule(
@@ -444,7 +444,7 @@ class TestCheckScheduleOverrides:
     def test_override_deny(self, mock_dt):
         """Lines 81-88: override with deny=True returns fail."""
         # Wednesday
-        mock_dt.now.return_value = datetime(2026, 3, 18, 14, 0, tzinfo=timezone.utc)
+        mock_dt.now.return_value = datetime(2026, 3, 18, 14, 0, tzinfo=UTC)
         mock_dt.side_effect = lambda *a, **kw: datetime(*a, **kw)
         policy = Policy(
             schedule=Schedule(
@@ -462,7 +462,7 @@ class TestCheckScheduleOverrides:
     @patch("app.services.policy_engine.datetime")
     def test_override_allow_within(self, mock_dt):
         """Lines 89-90: override with allow window, current time inside."""
-        mock_dt.now.return_value = datetime(2026, 3, 18, 10, 0, tzinfo=timezone.utc)
+        mock_dt.now.return_value = datetime(2026, 3, 18, 10, 0, tzinfo=UTC)
         mock_dt.side_effect = lambda *a, **kw: datetime(*a, **kw)
         policy = Policy(
             schedule=Schedule(
@@ -479,7 +479,7 @@ class TestCheckScheduleOverrides:
     @patch("app.services.policy_engine.datetime")
     def test_override_allow_outside(self, mock_dt):
         """Override allow window, current time outside."""
-        mock_dt.now.return_value = datetime(2026, 3, 18, 20, 0, tzinfo=timezone.utc)
+        mock_dt.now.return_value = datetime(2026, 3, 18, 20, 0, tzinfo=UTC)
         mock_dt.side_effect = lambda *a, **kw: datetime(*a, **kw)
         policy = Policy(
             schedule=Schedule(
@@ -496,7 +496,7 @@ class TestCheckScheduleOverrides:
     @patch("app.services.policy_engine.datetime")
     def test_schedule_no_default_no_override_match(self, mock_dt):
         """Line 96: schedule exists but no default allow and no matching override."""
-        mock_dt.now.return_value = datetime(2026, 3, 18, 14, 0, tzinfo=timezone.utc)
+        mock_dt.now.return_value = datetime(2026, 3, 18, 14, 0, tzinfo=UTC)
         mock_dt.side_effect = lambda *a, **kw: datetime(*a, **kw)
         policy = Policy(
             schedule=Schedule(
@@ -520,25 +520,25 @@ class TestCheckScheduleOverrides:
 class TestCheckTimeWindow:
     def test_overnight_window_in_range(self):
         """Line 116: overnight window like 22:00-06:00, time at 23:00."""
-        now = datetime(2026, 3, 18, 23, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 3, 18, 23, 0, tzinfo=UTC)
         r = _check_time_window(now, "22:00-06:00")
         assert r.result == "pass"
 
     def test_overnight_window_in_range_early(self):
         """Overnight window, time at 03:00."""
-        now = datetime(2026, 3, 18, 3, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 3, 18, 3, 0, tzinfo=UTC)
         r = _check_time_window(now, "22:00-06:00")
         assert r.result == "pass"
 
     def test_overnight_window_out_of_range(self):
         """Overnight window, time at 12:00 (midday)."""
-        now = datetime(2026, 3, 18, 12, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 3, 18, 12, 0, tzinfo=UTC)
         r = _check_time_window(now, "22:00-06:00")
         assert r.result == "fail"
 
     def test_invalid_window_format(self):
         """Lines 131-132: invalid format returns fail (fail-closed)."""
-        now = datetime(2026, 3, 18, 12, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 3, 18, 12, 0, tzinfo=UTC)
         r = _check_time_window(now, "invalid")
         assert r.result == "fail"
         assert "invalid" in r.detail.lower()
@@ -553,7 +553,7 @@ class TestDailyLimitOverrides:
     @patch("app.services.policy_engine.datetime")
     def test_override_daily_limit(self, mock_dt):
         """Lines 147-155: schedule override with day-specific daily_limit."""
-        mock_dt.now.return_value = datetime(2026, 3, 18, 14, 0, tzinfo=timezone.utc)
+        mock_dt.now.return_value = datetime(2026, 3, 18, 14, 0, tzinfo=UTC)
         mock_dt.side_effect = lambda *a, **kw: datetime(*a, **kw)
         policy = Policy(
             daily_limit=Decimal("5000"),
@@ -572,7 +572,7 @@ class TestDailyLimitOverrides:
     @patch("app.services.policy_engine.datetime")
     def test_override_daily_limit_pass(self, mock_dt):
         """Override daily limit — within limit."""
-        mock_dt.now.return_value = datetime(2026, 3, 18, 14, 0, tzinfo=timezone.utc)
+        mock_dt.now.return_value = datetime(2026, 3, 18, 14, 0, tzinfo=UTC)
         mock_dt.side_effect = lambda *a, **kw: datetime(*a, **kw)
         policy = Policy(
             daily_limit=Decimal("5000"),

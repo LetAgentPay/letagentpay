@@ -42,7 +42,7 @@ async def _event_generator(agent_id: str, request: Request):
             try:
                 data = await asyncio.wait_for(queue.get(), timeout=heartbeat_sec)
                 yield f"data: {data.replace(chr(10), '')}\n\n"
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 yield ": heartbeat\n\n"
     finally:
         task.cancel()

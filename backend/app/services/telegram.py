@@ -121,16 +121,17 @@ async def start_polling() -> None:
                 resp.raise_for_status()
                 data = resp.json()
 
-            for update in data.get("result", []):
-                offset = update["update_id"] + 1
+            for tg_update in data.get("result", []):
+                offset = tg_update["update_id"] + 1
                 try:
                     from app.database import async_session
 
                     async with async_session() as db:
-                        await handle_telegram_update(update, db)
+                        await handle_telegram_update(tg_update, db)
                 except Exception:
                     logger.exception(
-                        "Error processing Telegram update %s", update.get("update_id")
+                        "Error processing Telegram update %s",
+                        tg_update.get("update_id"),
                     )
         except asyncio.CancelledError:
             raise
