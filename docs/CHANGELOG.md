@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-18
+
+### Added
+- **OpenAI as an AI provider** — `AI_PROVIDER=openai` switches AI policy generation and category matching from Claude to OpenAI (`OPENAI_API_KEY`, model set by `OPENAI_MODEL`, default `gpt-5.4-mini`). The default is `AI_PROVIDER=claude`, which works as before
+- **Claude via Claude Platform on AWS** — when `ANTHROPIC_AWS_WORKSPACE_ID` is set, the backend calls Claude through AWS (IAM, SigV4, AWS billing) instead of `ANTHROPIC_API_KEY`. Also requires `AWS_REGION` and IAM credentials. Without `ANTHROPIC_AWS_WORKSPACE_ID`, the direct API key works as before
+
+### Fixed
+- **AI policy generation on a retired model** — the default model `claude-sonnet-4-20250514` was retired on 2026-06-15 and is replaced with `claude-sonnet-5-5`. The reply is read from the text block (Sonnet 5.5 may return a thinking block first), and a model refusal returns a 422 with a clear message
+
 ## [1.6.1] - 2026-08-28
 
 ### Fixed

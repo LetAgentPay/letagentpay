@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -34,9 +35,15 @@ class Settings(BaseSettings):
     resend_api_key: str = ""
     email_from: str = "LetAgentPay <noreply@letagentpay.com>"
 
-    # AI
+    # AI provider. claude: direct API key, or Claude Platform on AWS
+    # when the workspace ID is set. openai: OPENAI_API_KEY + OPENAI_MODEL.
+    ai_provider: Literal["claude", "openai"] = "claude"
     anthropic_api_key: str = ""
-    ai_model: str = "claude-sonnet-4-20250514"
+    anthropic_aws_workspace_id: str = ""
+    aws_region: str = ""
+    ai_model: str = "claude-sonnet-5-5"
+    openai_api_key: str = ""
+    openai_model: str = "gpt-5.4-mini"
 
     # Web Push (VAPID)
     vapid_public_key: str = ""
@@ -94,6 +101,16 @@ if settings.jwt_secret == "change-me-in-production" and not _is_local:
         "JWT_SECRET must be set in production. "
         "Update your .env file with a secure random value "
         '(e.g. python -c "import secrets; print(secrets.token_urlsafe(32))").'
+    )
+
+if (
+    settings.ai_provider == "claude"
+    and settings.anthropic_aws_workspace_id
+    and not settings.aws_region
+):
+    raise RuntimeError(
+        "AWS_REGION must be set when ANTHROPIC_AWS_WORKSPACE_ID is set "
+        "(Claude Platform on AWS has no default region)."
     )
 
 if settings.self_hosted:

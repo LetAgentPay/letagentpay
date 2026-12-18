@@ -1,11 +1,10 @@
 import logging
 
-import anthropic
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
 from app.models import Category, CategoryAlias
+from app.services.ai_client import AIError, complete
 
 logger = logging.getLogger(__name__)
 
@@ -138,15 +137,6 @@ DEFAULT_CATEGORY_ALIASES: dict[str, str] = {
     "general": "other",
 }
 
-_ai_client: anthropic.AsyncAnthropic | None = None
-
-
-def _get_client() -> anthropic.AsyncAnthropic:
-    global _ai_client
-    if _ai_client is None:
-        _ai_client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
-    return _ai_client
-
 
 def _normalize(raw: str) -> str:
     return raw.strip().lower().replace(" ", "_").replace("-", "_")
@@ -176,7 +166,7 @@ async def _get_account_aliases(db: AsyncSession, account_id: str) -> dict[str, s
 
 
 async def _resolve_via_ai(raw: str, categories: set[str]) -> str | None:
-    """Ask Claude Haiku to classify against a dynamic category list.
+    """Ask the fast AI model to classify against a dynamic category list.
 
     Returns canonical name if confident, None otherwise.
     """
@@ -195,23 +185,13 @@ Rules:
 """
 
     try:
-        client = _get_client()
-        response = await client.messages.create(
-            model="claude-haiku-4-5-20251001",
-            max_tokens=20,
-            system=system_prompt,
-            messages=[{"role": "user", "content": raw}],
+        reply = await complete(
+            [{"role": "user", "content": raw}], system_prompt, fast=True, max_tokens=20
         )
-        result = response.content[0].text.strip().lower().replace(" ", "_")  # type: ignore[union-attr]
+        result = reply.strip().lower().replace(" ", "_")
         if result in categories:
             return result
-    except (
-        anthropic.APIError,
-        anthropic.APIConnectionError,
-        TypeError,
-        ValueError,
-        IndexError,
-    ) as e:
+    except AIError as e:
         logger.warning("AI category resolution failed for '%s': %s", raw, e)
     return None
 

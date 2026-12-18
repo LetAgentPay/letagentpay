@@ -17,7 +17,7 @@ LetAgentPay **does not process payments** — it only decides "can this be spent
 | Migrations | Alembic |
 | Cache / Pub-sub | Redis 7 |
 | Frontend | Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS |
-| AI | Anthropic Claude API (natural language → JSON policy) |
+| AI | Claude API or OpenAI API, chosen by `AI_PROVIDER` (natural language → JSON policy) |
 | Auth | JWT in HTTP-only cookies (dashboard), Bearer tokens (Agent API) |
 
 ## Project Structure

@@ -63,7 +63,10 @@ If `ADMIN_PASSWORD` is set, any email can log in using this password — no emai
 
 | Variable | Default | Description |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | -- | Anthropic API key for AI policy generation from natural language |
+| `AI_PROVIDER` | `claude` | AI provider for policy generation from natural language: `claude` or `openai` |
+| `ANTHROPIC_API_KEY` | -- | Anthropic API key (`AI_PROVIDER=claude`) |
+| `OPENAI_API_KEY` | -- | OpenAI API key (`AI_PROVIDER=openai`) |
+| `OPENAI_MODEL` | `gpt-5.4-mini` | OpenAI model (`AI_PROVIDER=openai`) |
 | `POSTGRES_PASSWORD` | `letagentpay` | PostgreSQL password |
 | `SITE_URL` | `http://localhost:3000` | Public URL (for CORS and links) |
 | `PORT` | `3000` | Frontend port |
@@ -171,6 +174,5 @@ Common causes:
 
 ### AI policy generation does not work
 
-- Make sure `ANTHROPIC_API_KEY` is set in `.env`
-- The key should start with `sk-ant-`
-- Policies can be created manually (JSON) without the Anthropic API
+- Make sure `.env` has the key for the chosen `AI_PROVIDER`: `ANTHROPIC_API_KEY` (starts with `sk-ant-`) for `claude`, `OPENAI_API_KEY` for `openai`
+- Policies can be created manually (JSON) without an AI provider

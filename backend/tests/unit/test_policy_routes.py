@@ -6,7 +6,7 @@ import pytest
 @pytest.fixture(autouse=True)
 def _mock_anthropic_key():
     """Ensure anthropic_api_key is set for all policy tests."""
-    with patch("app.routers.policy.settings.anthropic_api_key", "sk-ant-test"):
+    with patch("app.config.settings.anthropic_api_key", "sk-ant-test"):
         yield
 
 

@@ -1,7 +1,6 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import anthropic
-
+from app.services.ai_client import AIError
 from app.services.category_resolver import (
     DEFAULT_CATEGORIES,
     DEFAULT_CATEGORY_ALIASES,
@@ -137,40 +136,28 @@ class TestResolveViaAI:
     """Tests for _resolve_via_ai with dynamic category list."""
 
     async def test_ai_returns_valid_category(self):
-        mock_response = MagicMock()
-        mock_response.content = [MagicMock(text="electronics")]
-        mock_client = AsyncMock()
-        mock_client.messages.create = AsyncMock(return_value=mock_response)
-
         categories = {"electronics", "other", "groceries"}
         with patch(
-            "app.services.category_resolver._get_client", return_value=mock_client
+            "app.services.category_resolver.complete",
+            AsyncMock(return_value="Electronics\n"),
         ):
             result = await _resolve_via_ai("quantum computer parts", categories)
         assert result == "electronics"
 
     async def test_ai_returns_invalid_category_returns_none(self):
-        mock_response = MagicMock()
-        mock_response.content = [MagicMock(text="quantum_stuff")]
-        mock_client = AsyncMock()
-        mock_client.messages.create = AsyncMock(return_value=mock_response)
-
         categories = {"electronics", "other"}
         with patch(
-            "app.services.category_resolver._get_client", return_value=mock_client
+            "app.services.category_resolver.complete",
+            AsyncMock(return_value="quantum_stuff"),
         ):
             result = await _resolve_via_ai("something weird", categories)
         assert result is None
 
     async def test_ai_exception_returns_none(self):
-        mock_client = AsyncMock()
-        mock_client.messages.create = AsyncMock(
-            side_effect=anthropic.APIConnectionError(request=MagicMock())
-        )
-
         categories = {"electronics", "other"}
         with patch(
-            "app.services.category_resolver._get_client", return_value=mock_client
+            "app.services.category_resolver.complete",
+            AsyncMock(side_effect=AIError("connection error")),
         ):
             result = await _resolve_via_ai("broken input", categories)
         assert result is None

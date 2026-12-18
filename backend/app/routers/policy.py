@@ -1,15 +1,14 @@
 import uuid
 
-import anthropic
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
 from app.database import get_db
 from app.dependencies import get_current_account, get_owner_agent
 from app.models import Account, Category, PolicyLog
 from app.schemas import Policy, PolicyAIRequest, PolicyAIResponse
+from app.services.ai_client import AIError, ai_configured
 from app.services.ai_policy import convert_text_to_policy
 
 router = APIRouter(prefix="/api/v1/agents/{agent_id}/policy", tags=["policy"])
@@ -43,10 +42,10 @@ async def ai_policy_preview(
 ):
     agent = await get_owner_agent(agent_id, account, db)
 
-    if not settings.anthropic_api_key:
+    if not ai_configured():
         raise HTTPException(
             status_code=503,
-            detail="AI policy generation is not configured. Set ANTHROPIC_API_KEY or configure the policy manually via JSON.",
+            detail="AI policy generation is not configured. Set ANTHROPIC_API_KEY (or ANTHROPIC_AWS_WORKSPACE_ID for Claude Platform on AWS), or AI_PROVIDER=openai with OPENAI_API_KEY, or configure the policy manually via JSON.",
         )
 
     account_cats = await _get_account_category_names(db, account.id)
@@ -59,7 +58,7 @@ async def ai_policy_preview(
             current_policy=agent.policy,
             account_categories=account_cats or None,
         )
-    except (ValueError, anthropic.APIError) as e:
+    except (ValueError, AIError) as e:
         raise HTTPException(
             status_code=422, detail=f"AI could not generate policy: {e}"
         )

@@ -1,19 +1,8 @@
 import logging
 
-import anthropic
-
-from app.config import settings
+from app.services.ai_client import AIError, complete
 
 logger = logging.getLogger(__name__)
-
-_client: anthropic.AsyncAnthropic | None = None
-
-
-def _get_client() -> anthropic.AsyncAnthropic:
-    global _client
-    if _client is None:
-        _client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
-    return _client
 
 
 async def generate_aliases(
@@ -21,7 +10,7 @@ async def generate_aliases(
     display_name: str | None,
     existing_aliases: set[str],
 ) -> list[str]:
-    """Generate alias suggestions for a category using Claude Haiku.
+    """Generate alias suggestions for a category with the fast AI model.
 
     Returns a list of suggested aliases (lowercase, snake_case),
     filtered to avoid collisions with existing_aliases.
@@ -39,13 +28,10 @@ Rules:
 5. Return ONLY the aliases, one per line, nothing else"""
 
     try:
-        client = _get_client()
-        response = await client.messages.create(
-            model="claude-haiku-4-5-20251001",
-            max_tokens=200,
-            messages=[{"role": "user", "content": prompt}],
+        raw = await complete(
+            [{"role": "user", "content": prompt}], fast=True, max_tokens=200
         )
-        raw = response.content[0].text.strip()  # type: ignore[union-attr]
+        raw = raw.strip()
 
         aliases = []
         for line in raw.splitlines():
@@ -56,11 +42,6 @@ Rules:
                 aliases.append(alias)
 
         return aliases
-    except (
-        anthropic.APIError,
-        anthropic.APIConnectionError,
-        ValueError,
-        IndexError,
-    ) as e:
+    except AIError as e:
         logger.warning("Alias generation failed for '%s': %s", category_name, e)
         return []

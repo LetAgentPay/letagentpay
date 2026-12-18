@@ -1,9 +1,7 @@
 import json
 import re
 
-import anthropic
-
-from app.config import settings
+from app.services.ai_client import complete
 
 _POLICY_SYSTEM_PROMPT_TEMPLATE = """You are a policy configurator for LetAgentPay — a service that manages AI agent spending.
 
@@ -30,18 +28,9 @@ Rules:
 
 _DEFAULT_CATEGORIES_CSV = "accommodation, clothing, education, electronics, entertainment, flights, food_delivery, gas, groceries, health, household, other, restaurants, subscriptions, taxi, transport"
 
-_client: anthropic.AsyncAnthropic | None = None
-
-
-def _get_client() -> anthropic.AsyncAnthropic:
-    global _client
-    if _client is None:
-        _client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
-    return _client
-
 
 def _extract_json(text: str) -> dict:
-    """Extract JSON from Claude response, handling markdown fences."""
+    """Extract JSON from the AI response, handling markdown fences."""
     text = text.strip()
 
     # Try direct parse first
@@ -77,13 +66,11 @@ async def convert_text_to_policy(
     current_policy: dict | None = None,
     account_categories: list[str] | None = None,
 ) -> dict:
-    """Convert natural language to structured policy JSON via Claude API.
+    """Convert natural language to structured policy JSON via the configured AI provider.
 
     Returns {"policy": {...}, "explanation": "..."}.
-    Raises ValueError if AI response cannot be parsed.
+    Raises ValueError if AI response cannot be parsed, AIError if the provider fails.
     """
-    client = _get_client()
-
     categories_csv = (
         ", ".join(sorted(account_categories))
         if account_categories
@@ -100,12 +87,5 @@ async def convert_text_to_policy(
         messages.extend(chat_history)
     messages.append({"role": "user", "content": message})
 
-    response = await client.messages.create(
-        model=settings.ai_model,
-        max_tokens=1024,
-        system=system,
-        messages=messages,  # type: ignore[arg-type]
-    )
-
-    raw = response.content[0].text  # type: ignore[union-attr]
+    raw = await complete(messages, system)
     return _extract_json(raw)

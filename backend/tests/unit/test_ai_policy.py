@@ -1,8 +1,32 @@
 """Tests for AI policy JSON extraction (no actual API calls)."""
 
+from unittest.mock import AsyncMock, patch
+
 import pytest
 
-from app.services.ai_policy import _extract_json
+from app.services.ai_policy import _extract_json, convert_text_to_policy
+
+
+class TestConvertTextToPolicy:
+    async def test_parses_reply_and_sends_history(self):
+        complete = AsyncMock(return_value='{"policy": {"daily_limit": 50}}')
+        history = [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "hello"},
+        ]
+        with patch("app.services.ai_policy.complete", complete):
+            result = await convert_text_to_policy("max $50 a day", chat_history=history)
+        assert result["policy"]["daily_limit"] == 50
+        messages, system = complete.call_args.args
+        assert messages == [*history, {"role": "user", "content": "max $50 a day"}]
+        assert "policy configurator" in system
+
+    async def test_empty_reply_raises(self):
+        with (
+            patch("app.services.ai_policy.complete", AsyncMock(return_value="")),
+            pytest.raises(ValueError),
+        ):
+            await convert_text_to_policy("anything")
 
 
 class TestExtractJson:
