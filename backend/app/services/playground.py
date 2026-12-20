@@ -14,7 +14,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.models import Account, Agent, PurchaseRequest
+from app.models import Account, Agent, AgentWallet, PurchaseRequest
 from app.redis import get_redis
 from app.services.telegram import send_admin_notification
 
@@ -283,7 +283,7 @@ async def cleanup_expired_sessions(db: AsyncSession) -> int:
             continue
 
         # Session expired — delete all related data
-        # Delete requests first (FK dependency)
+        # Delete requests and x402 wallets first (FK dependency)
         agents_result = await db.execute(
             select(Agent.id).where(Agent.account_id == account_id)
         )
@@ -292,6 +292,9 @@ async def cleanup_expired_sessions(db: AsyncSession) -> int:
         if agent_ids:
             await db.execute(
                 delete(PurchaseRequest).where(PurchaseRequest.agent_id.in_(agent_ids))
+            )
+            await db.execute(
+                delete(AgentWallet).where(AgentWallet.agent_id.in_(agent_ids))
             )
             await db.execute(delete(Agent).where(Agent.account_id == account_id))
 

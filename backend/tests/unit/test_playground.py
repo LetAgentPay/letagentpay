@@ -6,8 +6,12 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Account, Agent
-from app.services.playground import PLAYGROUND_POLICY_PRESETS
+from app.models import Account, Agent, AgentWallet
+from app.services.playground import (
+    PLAYGROUND_EMAIL_DOMAIN,
+    PLAYGROUND_POLICY_PRESETS,
+    cleanup_expired_sessions,
+)
 
 # Use first preset for deterministic tests
 _TEST_PRESET = PLAYGROUND_POLICY_PRESETS[0]
@@ -159,3 +163,25 @@ class TestPlaygroundSessionGet:
         data = resp.json()
         assert data["session_id"] == session_id
         assert "agent_token" in data
+
+
+class TestPlaygroundCleanup:
+    """cleanup_expired_sessions"""
+
+    async def test_cleanup_deletes_agent_wallets(self, db: AsyncSession, mock_redis):
+        """Expired session with an x402 wallet is fully deleted."""
+        account = Account(email=f"expired@{PLAYGROUND_EMAIL_DOMAIN}")
+        db.add(account)
+        await db.flush()
+        agent = Agent(account_id=account.id, name="pg")
+        db.add(agent)
+        await db.flush()
+        db.add(AgentWallet(agent_id=agent.id, chain="base", wallet_address="0xabc"))
+        await db.commit()
+
+        with patch("app.services.playground.get_redis", return_value=mock_redis):
+            deleted = await cleanup_expired_sessions(db)
+
+        assert deleted == 1
+        for model in (AgentWallet, Agent, Account):
+            assert (await db.execute(select(model))).first() is None

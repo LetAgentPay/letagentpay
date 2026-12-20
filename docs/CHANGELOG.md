@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-20
+
+### Fixed
+- **Playground cleanup failed on x402 wallets** — when a playground agent had registered a wallet, deleting the agent violated the `agent_wallets_agent_id_fkey` foreign key. Cleanup runs in one transaction, so one such agent blocked the removal of every expired session on each 30-minute run. Wallets are now deleted along with the agent
+
 ## [1.7.0] - 2026-12-18
 
 ### Added
