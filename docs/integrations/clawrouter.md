@@ -8,7 +8,7 @@ ClawRouter answers *how* an agent pays for an LLM call — wallet signature for 
 
 It does not answer *should this agent pay this amount, in this category, right now*. With a funded wallet and a runaway loop, an agent can drain its balance across hundreds of routed calls in seconds.
 
-LetAgentPay sits *in front* of the ClawRouter call: each routed LLM request goes through 8 deterministic policy checks first. The agent only sees a successful ClawRouter call if the policy says yes.
+LetAgentPay sits *in front* of the ClawRouter call: each routed LLM request goes through 9 deterministic policy checks first. The agent only sees a successful ClawRouter call if the policy says yes.
 
 ## Installation
 
@@ -88,8 +88,8 @@ A small starter policy:
 
 ## Notes
 
-- **Estimate vs actual.** ClawRouter picks the model after the call lands. Estimate conservatively (worst-case token count × highest-tier model), then `confirmPurchase` reports the real x402-settled amount. The held amount releases on confirm.
-- **Failed routes.** If ClawRouter rejects the request (e.g., no model available for the prompt), call `confirmPurchase` with `success: false` to release the hold.
+- **Estimate vs actual.** ClawRouter picks the model after the call lands. Estimate conservatively (worst-case token count × highest-tier model), then `confirmPurchase` reports the real x402-settled amount. A lower actual amount is stored, but spend stays at the estimate until the owner returns the difference with Refund in the dashboard; a higher one counts in full.
+- **Failed routes.** If ClawRouter rejects the request (e.g., no model available for the prompt), call `confirmPurchase` with `success: false`. The request becomes `failed`; the owner returns the amount with Refund in the dashboard.
 - **Categories.** `llm_inference` is a suggestion — categories are per-account in LetAgentPay and you can define any names that fit your domain.
 
 ## See also

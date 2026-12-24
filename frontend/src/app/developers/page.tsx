@@ -65,12 +65,13 @@ export default function DevelopersPage() {
                 <code>{`pip install letagentpay`}</code>
               </pre>
               <pre className="overflow-x-auto rounded-lg bg-muted p-4 text-sm">
-                <code>{`from letagentpay import LetAgentPay
+                <code>{`import time
+from letagentpay import LetAgentPay
 
 client = LetAgentPay(token="agt_your_token")
 
 # Submit a purchase request
-result = client.purchase(
+result = client.request_purchase(
     amount=49.99,
     category="groceries",
     merchant_name="Whole Foods",
@@ -78,11 +79,15 @@ result = client.purchase(
 )
 
 if result.status == "auto_approved":
-    client.confirm(result.request_id, success=True, actual_amount=47.50)
+    client.confirm_purchase(result.request_id, success=True, actual_amount=47.50)
 elif result.status == "pending":
-    final = client.wait_for_decision(result.request_id, timeout=300)
-    if final.status == "approved":
-        client.confirm(result.request_id, success=True)
+    # No built-in wait: poll until a human decides or the request expires
+    status = client.check_request(result.request_id)
+    while status.status == "pending":
+        time.sleep(10)
+        status = client.check_request(result.request_id)
+    if status.status == "approved":
+        client.confirm_purchase(result.request_id, success=True)
 elif result.status == "rejected":
     print(f"Rejected: {result.policy_check}")`}</code>
               </pre>
@@ -93,10 +98,11 @@ elif result.status == "rejected":
 
 client = LetAgentPay(token="agt_your_token")
 
-@guard(client, category="groceries")
-def buy_groceries(items: list[str]) -> dict:
-    total = calculate_total(items)
-    return {"items": items, "total": total}`}</code>
+# Runs only if auto-approved; otherwise raises LetAgentPayError.
+# The amount comes from the first argument (or pass amount= to @guard).
+@guard(client=client, category="groceries")
+def buy_groceries(amount: float, items: list[str]) -> dict:
+    return {"items": items, "total": amount}`}</code>
               </pre>
             </TabsContent>
 
@@ -114,7 +120,7 @@ def buy_groceries(items: list[str]) -> dict:
   "mcpServers": {
     "letagentpay": {
       "command": "npx",
-      "args": ["-y", "@anthropic/letagentpay-mcp"],
+      "args": ["-y", "letagentpay-mcp"],
       "env": {
         "LETAGENTPAY_TOKEN": "agt_your_token"
       }
@@ -136,7 +142,7 @@ def buy_groceries(items: list[str]) -> dict:
   "mcpServers": {
     "letagentpay": {
       "command": "npx",
-      "args": ["-y", "@anthropic/letagentpay-mcp"],
+      "args": ["-y", "letagentpay-mcp"],
       "env": {
         "LETAGENTPAY_TOKEN": "agt_your_token"
       }
@@ -147,11 +153,11 @@ def buy_groceries(items: list[str]) -> dict:
 
               <p className="text-base text-muted-foreground">
                 Available tools:{" "}
-                <code className="text-xs">purchase_request</code>,{" "}
-                <code className="text-xs">check_request_status</code>,{" "}
+                <code className="text-xs">request_purchase</code>,{" "}
+                <code className="text-xs">my_requests</code>,{" "}
+                <code className="text-xs">list_requests</code>,{" "}
                 <code className="text-xs">confirm_purchase</code>,{" "}
-                <code className="text-xs">get_budget</code>,{" "}
-                <code className="text-xs">get_policy</code>,{" "}
+                <code className="text-xs">check_budget</code>,{" "}
                 <code className="text-xs">list_categories</code>,{" "}
                 <code className="text-xs">x402_authorize</code>,{" "}
                 <code className="text-xs">x402_report</code>,{" "}
@@ -186,7 +192,9 @@ curl https://letagentpay.com/api/v1/agent-api/budget \\
             <TabsContent value="x402" className="mt-4 space-y-4">
               <p className="text-base text-muted-foreground">
                 For on-chain crypto-micropayments (USDC on Base), agents use the x402 API.
-                Same policy engine, different payment rail. LetAgentPay authorizes — the agent pays from its own wallet.
+                LetAgentPay authorizes — the agent pays from its own wallet. Experimental: x402 skips
+                velocity, schedule, account rules, and manual approval, and amounts are reported by the
+                agent, not verified on-chain.
               </p>
               <pre className="overflow-x-auto rounded-lg bg-muted p-4 text-sm">
                 <code>{`from letagentpay import LetAgentPay
@@ -197,7 +205,7 @@ client = LetAgentPay(token="agt_your_token")
 auth = client.x402.authorize(
     amount_usd=0.05,
     asset="USDC",
-    network="eip155:8453",       # Base mainnet
+    network="eip155:84532",      # Base Sepolia
     pay_to="0xMerchant...",
     resource_url="https://api.example.com/data",
     category="api",
@@ -211,7 +219,7 @@ if auth.authorized:
     )
 else:
     print(f"Declined: {auth.reason}")
-    # DAILY_BUDGET_EXCEEDED, DOMAIN_BLOCKED, CHAIN_NOT_ALLOWED...`}</code>
+    # DAILY_BUDGET_EXCEEDED, CATEGORY_NOT_ALLOWED, CHAIN_NOT_ALLOWED...`}</code>
               </pre>
               <p className="text-sm text-muted-foreground">
                 x402 endpoints: <code className="text-xs">POST /x402/authorize</code>,{" "}
@@ -238,13 +246,14 @@ else:
               <h3 className="font-semibold">LangChain</h3>
               <p className="mt-1 text-sm text-muted-foreground">
                 Custom <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">BaseTool</code> for
-                any LangChain agent.
+                any LangChain agent. Copy it from the example — there&apos;s no separate package.
               </p>
               <pre className="mt-2 overflow-x-auto rounded bg-muted p-3 text-xs">
-                <code>{`from letagentpay_langchain import LetAgentPayTool
+                <code>{`class LetAgentPayTool(BaseTool):
+    name: str = "request_purchase"
 
-tool = LetAgentPayTool()
-agent = create_tool_calling_agent(llm, [tool], prompt)`}</code>
+    def _run(self, amount, category, ...):
+        return client.request_purchase(...)`}</code>
               </pre>
               <a
                 href="https://github.com/LetAgentPay/letagentpay/blob/main/examples/langchain_tool.py"
@@ -301,7 +310,7 @@ def request_purchase(amount, category, ...):
               <pre className="mt-2 overflow-x-auto rounded bg-muted p-3 text-xs">
                 <code>{`"letagentpay": {
   "command": "npx",
-  "args": ["letagentpay-mcp"],
+  "args": ["-y", "letagentpay-mcp"],
   "env": {"LETAGENTPAY_TOKEN": "agt_..."}
 }`}</code>
               </pre>
@@ -345,8 +354,9 @@ def request_purchase(amount, category, ...):
           <ol className="mt-4 list-inside list-decimal space-y-2 text-base text-muted-foreground">
             <li>Agent sends POST /requests with amount, category, description</li>
             <li>
-              Policy engine runs checks: status, category, per-request limit,
-              schedule, daily/weekly/monthly limits, budget, account budget rules
+              Policy engine runs 9 checks: status, velocity, category, per-request
+              limit, schedule, daily/weekly/monthly limits, budget; then account
+              budget rules
             </li>
             <li>
               All checks pass + auto-approve criteria met → <strong>auto_approved</strong>
@@ -357,7 +367,7 @@ def request_purchase(amount, category, ...):
             <li>
               Any check fails → <strong>rejected</strong> (with detailed explanation)
             </li>
-            <li>Pending requests expire after 30 minutes if not reviewed</li>
+            <li>Pending requests expire if not reviewed in time (30 minutes by default, set per account)</li>
             <li>After approval, agent confirms with POST /requests/{"{id}"}/confirm</li>
           </ol>
         </section>

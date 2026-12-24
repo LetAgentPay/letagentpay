@@ -362,7 +362,8 @@ export default function GuidePage() {
         <h4 className="text-sm font-semibold mt-4">x402 Crypto-Micropayments</h4>
         <p className="text-base text-muted-foreground">
           For on-chain payments (USDC on Base), agents use the x402 API instead.
-          Same policy engine, different payment rail.
+          Experimental: x402 skips velocity, schedule, account rules, and manual
+          approval, and amounts are reported by the agent, not verified on-chain.
         </p>
         <div className="rounded-md border bg-muted/50 p-4 text-sm space-y-2 font-mono">
           <p>
@@ -665,7 +666,7 @@ export default function GuidePage() {
 
             <p className="font-medium mt-2">Decision flow</p>
             <div className="rounded-md border bg-muted/50 p-3 text-xs font-mono space-y-1">
-              <p>1. All 8 policy checks pass? → No → <span className="text-red-600 dark:text-red-400">rejected</span></p>
+              <p>1. All 9 policy checks pass? → No → <span className="text-red-600 dark:text-red-400">rejected</span></p>
               <p>2. Account budget rules pass? → No → <span className="text-red-600 dark:text-red-400">rejected</span></p>
               <p>3. Auto-approve enabled? → No → <span className="text-yellow-600 dark:text-yellow-400">pending</span> (manual review)</p>
               <p>4. Amount ≤ max_amount? → No → <span className="text-yellow-600 dark:text-yellow-400">pending</span></p>
@@ -911,7 +912,7 @@ client = LetAgentPay(token="YOUR_TOKEN")
 auth = client.x402.authorize(
     amount_usd=0.05,
     asset="USDC",
-    network="eip155:8453",       # Base mainnet
+    network="eip155:84532",      # Base Sepolia
     pay_to="0xMerchant...",
     resource_url="https://api.example.com/data",
     category="api",
@@ -928,13 +929,14 @@ if auth.authorized:
     )
 else:
     print(f"Declined: {auth.reason}")
-    # DAILY_BUDGET_EXCEEDED, DOMAIN_BLOCKED, etc.`}
+    # DAILY_BUDGET_EXCEEDED, CATEGORY_NOT_ALLOWED, etc.`}
                 </pre>
                 <p className="text-xs text-muted-foreground mt-3">
-                  x402 policy is configured in the agent&apos;s policy JSON under the{" "}
-                  <code>x402</code> key: <code>allowed_chains</code>,{" "}
-                  <code>blocked_domains</code>, <code>max_per_request</code>.
-                  General limits (daily, monthly, budget) apply to both fiat and x402 payments.
+                  x402 settings (<code>allowed_chains</code>,{" "}
+                  <code>blocked_domains</code>, <code>max_per_request</code>) can&apos;t
+                  be saved yet: defaults apply (Base and Base Sepolia, any domain).
+                  Categories, per-request, daily/weekly/monthly limits, and the
+                  budget apply to both fiat and x402 payments.
                 </p>
               </CardContent>
             </Card>

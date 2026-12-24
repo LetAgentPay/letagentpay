@@ -86,24 +86,29 @@ async def get_agent_by_token(
 
     token_hashed = hash_token(token)
     # Primary lookup: by hash (secure, indexed)
-    result = await db.execute(
+    by_hash = (
         select(Agent)
         .options(joinedload(Agent.account))
         .where(Agent.token_hash == token_hashed)
     )
-    agent = result.scalar_one_or_none()
-    # Fallback: plaintext lookup for agents created before migration 0004
+    agent = (await db.execute(by_hash)).scalar_one_or_none()
+    # Fallback: a row written by code older than migration 0006 (plaintext
+    # token, no hash) — e.g. created mid-deploy. Hash it, drop the plaintext.
     if not agent:
         result = await db.execute(
             select(Agent)
             .options(joinedload(Agent.account))
-            .where(Agent.token == token, Agent.token_hash.is_(None))
+            .where(Agent.legacy_token == token, Agent.token_hash.is_(None))
         )
         agent = result.scalar_one_or_none()
-        # Backfill token_hash for this agent
         if agent:
             agent.token_hash = token_hashed
+            agent.legacy_token = None
             await db.commit()
+        else:
+            # A concurrent request may have backfilled the hash between the
+            # two lookups above; look once more before answering 401.
+            agent = (await db.execute(by_hash)).scalar_one_or_none()
     if not agent:
         token_preview = f"{token[:8]}..." if len(token) > 8 else token
         logger.warning("Invalid agent token from ip=%s token=%s", ip, token_preview)

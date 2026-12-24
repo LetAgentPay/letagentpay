@@ -15,8 +15,8 @@ export default function LandingPage() {
         </h1>
         <p className="mx-auto mt-6 max-w-2xl text-lg text-muted-foreground">
           Let your agent pay for APIs, services, and tasks autonomously —
-          within budgets and policies you define. Open-source, works with
-          fiat and crypto rails.
+          within budgets and policies you define. Source-available. Works with
+          fiat rails; x402 support is experimental.
         </p>
         <div className="mt-10 flex flex-col items-center justify-center gap-4 sm:flex-row">
           <Link
@@ -38,7 +38,7 @@ export default function LandingPage() {
           </Link>
         </div>
         <p className="mt-6 text-xs text-muted-foreground">
-          9 framework integrations · Python &amp; TypeScript SDKs · MCP server · x402 live on Base
+          Python &amp; TypeScript SDKs · MCP server · 7 integration guides · x402 (experimental)
         </p>
       </section>
 
@@ -66,8 +66,9 @@ export default function LandingPage() {
             <div className="space-y-2">
               <h3 className="font-semibold">Settle on-chain micropayments</h3>
               <p className="text-base text-muted-foreground">
-                Same policy engine for fiat and crypto. USDC on Base via x402
-                works today, with one unified budget across rails.
+                Experimental x402 support: the agent asks before paying in
+                USDC and reports the tx hash. Amounts are agent-reported, not
+                verified on-chain.
               </p>
             </div>
           </div>
@@ -99,12 +100,12 @@ export default function LandingPage() {
               {
                 step: "3",
                 title: "Engine decides",
-                desc: "8 instant checks: budget, category, schedule, history. Auto-approve routine, escalate unusual.",
+                desc: "9 instant checks: budget, category, schedule, velocity. Auto-approve routine, escalate unusual.",
               },
               {
                 step: "4",
                 title: "Agent pays",
-                desc: "Approved purchases proceed on the chosen rail. Every action logged with full audit trail.",
+                desc: "Approved purchases proceed on the chosen rail. Requests and decisions are logged.",
               },
             ].map((item) => (
               <div key={item.step} className="space-y-2">
@@ -137,11 +138,11 @@ export default function LandingPage() {
               },
               {
                 title: "Category controls",
-                desc: "Custom per-account categories. Different limits per category, with AI alias matching for free-form descriptions.",
+                desc: "Custom per-account categories. Allow or block categories, with AI alias matching for free-form descriptions.",
               },
               {
                 title: "Schedule-based rules",
-                desc: "Allow spending only during business hours, block weekends, or define custom time windows per category.",
+                desc: "Allow spending only during business hours, block weekends, or set different limits for specific days.",
               },
               {
                 title: "Auto-approve and escalation",
@@ -152,12 +153,8 @@ export default function LandingPage() {
                 desc: "See every request as it happens. Approve, reject, or review with full context and policy results.",
               },
               {
-                title: "Multi-rail under one engine",
-                desc: "Fiat (Stripe-style integrations) and x402 USDC settlements share the same policy and unified budget.",
-              },
-              {
-                title: "Self-hosted and open-source",
-                desc: "Run on your own infra, full source access. Or use the hosted SaaS — same engine, same APIs.",
+                title: "Self-hosted and source-available",
+                desc: "BSL 1.1. Run the core on your own infra, or use the hosted SaaS — same engine, same APIs.",
               },
             ].map((feature) => (
               <div key={feature.title} className="space-y-2">
@@ -176,7 +173,7 @@ export default function LandingPage() {
             Integrate in minutes
           </h2>
           <p className="mt-3 text-center text-muted-foreground">
-            Pick what fits your stack — SDKs, MCP, REST, or any of 9 framework guides.
+            Pick what fits your stack — SDKs, MCP, REST, or one of 7 integration guides.
           </p>
           <div className="mt-12 grid gap-8 sm:grid-cols-3">
             <div className="rounded-lg border bg-background p-6">

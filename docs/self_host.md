@@ -108,7 +108,7 @@ To enable Telegram notifications: create a bot via [@BotFather](https://t.me/Bot
 - **Frontend** -- web dashboard for managing agents and approving requests
 - **Backend** -- API server, policy engine, authorization
 - **PostgreSQL** -- storage for accounts, agents, requests, x402 authorizations
-- **Redis** -- spending counters (daily/weekly/monthly), rate limiting, exchange rate cache
+- **Redis** -- spending counters (daily/weekly/monthly), rate limiting, exchange rate cache. Run it with `maxmemory-policy noeviction` (`docker-compose.self-hosted.yml` sets it): if Redis evicts keys, the counters reset and limits silently stop working
 
 AI agents connect via the Agent API (`/api/v1/agent-api`) for fiat purchase requests, or the x402 API (`/api/v1/x402`) for crypto-micropayment authorization.
 

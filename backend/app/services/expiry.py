@@ -1,24 +1,20 @@
 import asyncio
 import logging
-from collections import defaultdict
 from datetime import timedelta
-from decimal import Decimal
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select
 from sqlalchemy.orm import joinedload
 
 from app.database import async_session
 from app.models import (
-    Account,
     Agent,
     NotificationLog,
     PurchaseRequest,
     VerificationToken,
 )
 from app.redis import get_redis
-from app.services.realtime import publish_event
-from app.services.spending import remove_account_held, remove_held
-from app.utils import clamp_zero, utcnow
+from app.services.request_actions import expire_purchase_request
+from app.utils import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -51,86 +47,23 @@ async def expire_pending_requests_loop() -> None:
 async def _expire_batch() -> int:
     """Expire all pending requests past their expires_at and release holds."""
     async with async_session() as db:
-        now = utcnow()
-        # SKIP LOCKED: if a request is being approved/rejected concurrently,
-        # skip it — the other transaction will handle its status change.
-        # Two-step: lock rows first (no JOINs — PG forbids FOR UPDATE with
-        # LEFT OUTER JOIN), then eagerly load relationships.
-        lock_result = await db.execute(
-            select(PurchaseRequest.id)
-            .where(
-                PurchaseRequest.status == "pending",
-                PurchaseRequest.expires_at < now,
-            )
-            .with_for_update(skip_locked=True)
-        )
-        locked_ids = [row[0] for row in lock_result.all()]
-        if not locked_ids:
-            return 0
-
         result = await db.execute(
             select(PurchaseRequest)
             .options(joinedload(PurchaseRequest.agent).joinedload(Agent.account))
-            .where(PurchaseRequest.id.in_(locked_ids))
+            .where(
+                PurchaseRequest.status == "pending",
+                PurchaseRequest.expires_at < utcnow(),
+            )
         )
-        expired = result.unique().scalars().all()
-        if not expired:
-            return 0
-
-        # Group hold amounts by agent and account (DB holds are currency-agnostic)
-        agent_holds_db: dict[str, Decimal] = defaultdict(Decimal)
-        account_holds_db: dict[str, Decimal] = defaultdict(Decimal)
-        # Redis holds are per-currency: (id, currency) -> amount
-        agent_holds_redis: dict[tuple[str, str], Decimal] = defaultdict(Decimal)
-        account_holds_redis: dict[tuple[str, str], Decimal] = defaultdict(Decimal)
-        agent_tz: dict[str, str] = {}
-        account_tz: dict[str, str] = {}
-
-        for req in expired:
-            req.status = "expired"
-            req_currency = req.currency or req.agent.account.currency
-            agent_holds_db[req.agent_id] += req.amount
-            account_holds_db[req.agent.account_id] += req.amount
-            agent_holds_redis[(req.agent_id, req_currency)] += req.amount
-            account_holds_redis[(req.agent.account_id, req_currency)] += req.amount
-            agent_tz[req.agent_id] = req.agent.account.timezone
-            account_tz[req.agent.account_id] = req.agent.account.timezone
-
-        # Release holds in DB
-        for agent_id, total in agent_holds_db.items():
-            await db.execute(
-                update(Agent)
-                .where(Agent.id == agent_id)
-                .values(held=clamp_zero(Agent.held - total))
-            )
-        for acct_id, total in account_holds_db.items():
-            await db.execute(
-                update(Account)
-                .where(Account.id == acct_id)
-                .values(account_held=clamp_zero(Account.account_held - total))
-            )
-
-        await db.commit()
-
-        # Release Redis holds + publish events
         redis = get_redis()
-        for (agent_id, currency), total in agent_holds_redis.items():
-            await remove_held(redis, agent_id, total, currency, agent_tz[agent_id])
-        for (acct_id, currency), total in account_holds_redis.items():
-            await remove_account_held(
-                redis, acct_id, total, currency, account_tz[acct_id]
-            )
-
-        for req in expired:
-            await publish_event(
-                redis,
-                req.agent_id,
-                "request_updated",
-                {"request_id": req.id, "status": "expired"},
-            )
-
-        count = len(expired)
-        logger.info("Expired %d pending requests, released holds", count)
+        count = 0
+        # Each expiry is its own conditional UPDATE: a request approved,
+        # rejected or expired concurrently is skipped, its hold not released.
+        for req in result.unique().scalars().all():
+            if await expire_purchase_request(db, redis, req):
+                count += 1
+        if count:
+            logger.info("Expired %d pending requests, released holds", count)
         return count
 
 

@@ -37,6 +37,8 @@ python3 scripts/sandbox.py --requests 10          # 10 requests per agent
 python3 scripts/sandbox.py --delay 0.5            # Faster (0.5s delay between requests)
 ```
 
+Without `--reset`, a re-run reuses the existing agents and issues them new tokens (only token hashes are stored, so old tokens can't be printed again).
+
 ## How to Log into the Dashboard
 
 ### Option 1: Magic link (recommended)

@@ -3,7 +3,7 @@
 [![Release](https://img.shields.io/github/v/release/letagentpay/letagentpay?style=flat-square&label=release&color=blue)](https://github.com/letagentpay/letagentpay/releases)
 [![Changelog](https://img.shields.io/badge/changelog-keep%20a%20changelog-orange?style=flat-square)](docs/CHANGELOG.md)
 [![License: BSL 1.1](https://img.shields.io/badge/license-BSL%201.1-yellow?style=flat-square)](LICENSE)
-[![x402](https://img.shields.io/badge/x402-supported-7c3aed?style=flat-square)](docs/x402.md)
+[![x402](https://img.shields.io/badge/x402-experimental-7c3aed?style=flat-square)](docs/x402.md)
 [![MCP](https://img.shields.io/badge/MCP-server-f97316?style=flat-square)](docs/mcp_server.md)
 [![PyPI](https://img.shields.io/pypi/v/letagentpay?style=flat-square&logo=pypi&logoColor=white&label=python%20sdk)](https://pypi.org/project/letagentpay/)
 [![npm](https://img.shields.io/npm/v/letagentpay?style=flat-square&logo=npm&label=js%20sdk)](https://www.npmjs.com/package/letagentpay)
@@ -38,23 +38,23 @@ LetAgentPay is the **policy layer**, not another payment rail. It's the only pro
 | Plain-English policy → JSON config         | ❌                    | ❌            | ❌                    | ❌                | ✅              |
 | Real-time human approval (SSE + push)      | ❌                    | ❌            | ❌                    | ❌                | ✅              |
 | Audit trail of every attempt               | partial               | partial       | partial               | partial           | ✅              |
-| x402 micropayments                         | ❌                    | partial       | ✅                    | partial           | ✅              |
+| x402 micropayments                         | ❌                    | partial       | ✅                    | partial           | experimental    |
 | Works on top of an existing rail           | n/a                   | n/a           | n/a                   | n/a               | ✅              |
 | License                                    | MIT                   | MIT           | MIT                   | MIT               | BSL 1.1 → Apache 2.0 |
 
 Use LetAgentPay on top of Stripe, x402, or any execution backend you already have.
 
-## x402 — first-class support
+## x402 (experimental)
 
 [![x402](https://img.shields.io/badge/x402-HTTP_402_micropayments-7c3aed?style=for-the-badge)](https://x402.org)
 
-Every x402 micropayment your agent signs runs through the same policy engine as a Stripe transaction:
+Before your agent signs an x402 micropayment, it can ask LetAgentPay for an authorization. This is experimental and not the full policy engine yet:
 
-- **Hard caps that apply on-chain too.** Daily / weekly / monthly limits apply to x402 the same way they apply to any other rail — one bucket, one source of truth.
-- **Live exchange rates.** USDC ↔ USD conversion happens at authorization time (15-second TTL), so budgets stay in the user's currency.
-- **Non-custodial by design.** LetAgentPay never touches private keys or funds. It signs an authorization; the agent signs the transaction.
-- **tx-hash dedup.** One on-chain transaction cannot close two authorizations — replay protection out of the box.
-- **Actual-amount reconciliation.** Budget is auto-corrected when settlement differs from authorization.
+- **Limits.** Category, per-request, daily / weekly / monthly limits and the agent's total budget apply. Velocity, schedule, account rules and manual approval don't — every authorization that passes is auto-approved.
+- **Live exchange rates.** USDC → USD conversion happens at authorization time (15-second TTL). A stablecoin more than 1% off peg is declined.
+- **Agent-held keys.** LetAgentPay doesn't sign or send transactions. It returns an authorization decision; the agent pays from its own wallet.
+- **tx-hash dedup.** One on-chain transaction cannot close two authorizations.
+- **Agent-reported settlement.** The agent reports the tx hash and the actual amount; the budget follows the reported amount. Nothing is verified on-chain.
 
 ```
 1. Agent → GET resource → HTTP 402 + payment requirements
@@ -70,8 +70,8 @@ Full guide: [docs/x402.md](docs/x402.md) · Authorize endpoint: [Agent API refer
 - **9-check policy engine** — status, velocity, category, per-request limit, schedule, daily/weekly/monthly limits, budget
 - **Auto-approve** — trusted categories and small amounts go through automatically
 - **Fund holding** — pending requests reserve budget, preventing overspend on races
-- **x402 facilitator-ready** — sign and authorize HTTP 402 micropayments inside the same policy
-- **9 framework integrations** out of the box (Vercel AI SDK, Google ADK, Stripe, OpenAI Agents, LangChain, CrewAI, Claude MCP, OpenClaw, plus raw HTTP)
+- **x402 authorization (experimental)** — check HTTP 402 micropayments against the agent's limits before it pays
+- **Integrations** — Python and TypeScript SDKs, Vercel AI SDK tools, MCP server, OpenClaw skill, plus 7 integration guides (Vercel AI SDK, Google ADK, Stripe, OpenAI Agents, LangChain, CrewAI, ClawRouter)
 
 ## Quick Start (Self-Hosted)
 
@@ -237,7 +237,7 @@ openclaw-skill/              # OpenClaw skill
 
 ## Integrations
 
-LetAgentPay works with popular AI agent frameworks and platforms out of the box:
+LetAgentPay works with these AI agent frameworks and platforms:
 
 | Platform | How | Docs |
 |----------|-----|------|
@@ -274,4 +274,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
 
 ## License
 
-[Business Source License 1.1](LICENSE) — free to use and self-host. The source is open, with a time-delayed conversion to Apache 2.0.
+[Business Source License 1.1](LICENSE) — source-available, free to use and self-host, with a time-delayed conversion to Apache 2.0.

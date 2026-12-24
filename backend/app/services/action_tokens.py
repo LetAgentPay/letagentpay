@@ -81,52 +81,53 @@ async def create_action_tokens(
     return ActionTokens(approve=approve_token, reject=reject_token)
 
 
-async def execute_action_token(
-    db: AsyncSession,
-    token: str,
-) -> ActionResult:
-    """Consume a one-time action token and execute the approve/reject.
+_TOKEN_FIELDS = {"account_id", "request_id", "action"}
 
-    Returns ActionResult with the outcome.
-    """
-    redis = get_redis()
 
-    # Atomically consume token and invalidate its paired token (approve/reject)
-    # via Lua script to prevent race condition where both are executed concurrently
-    key = f"{_PREFIX}{token}"
-    raw = await redis.eval(_CONSUME_TOKEN_SCRIPT, 1, key)  # type: ignore[misc]
-    if not raw:
-        return ActionResult(
-            success=False,
-            action="",
-            request_id="",
-            status="invalid",
-            message="Token is invalid or has already been used.",
-        )
+@dataclass
+class ActionPreview:
+    request: PurchaseRequest
+    approve_token: str
+    reject_token: str
 
+
+def _invalid() -> ActionResult:
+    return ActionResult(
+        success=False,
+        action="",
+        request_id="",
+        status="invalid",
+        message="Token is invalid or has already been used.",
+    )
+
+
+def _parse_token_data(raw: str, key: str) -> dict | None:
     try:
         data = json.loads(raw)
-        account_id = data["account_id"]
-        request_id = data["request_id"]
-        action = data["action"]
-    except (json.JSONDecodeError, KeyError) as e:
-        logger.error("Corrupt action token data for key %s: %s", key, e)
-        return ActionResult(
-            success=False,
-            action="",
-            request_id="",
-            status="invalid",
-            message="Token is invalid or has already been used.",
-        )
+    except json.JSONDecodeError:
+        data = None
+    if not isinstance(data, dict) or not data.keys() >= _TOKEN_FIELDS:
+        logger.error("Corrupt action token data for key %s", key)
+        return None
+    return data
 
-    # Load and lock request to prevent concurrent approve/reject via dashboard
-    result = await db.execute(
+
+async def _load_pending_request(
+    db: AsyncSession, data: dict, *, lock: bool
+) -> PurchaseRequest | ActionResult:
+    """Load the token's request, or explain why it can't be acted on."""
+    account_id = data["account_id"]
+    request_id = data["request_id"]
+    action = data["action"]
+    query = (
         select(PurchaseRequest)
         .options(joinedload(PurchaseRequest.agent).joinedload(Agent.account))
         .where(PurchaseRequest.id == request_id)
-        .with_for_update(of=PurchaseRequest)
     )
-    req = result.scalar_one_or_none()
+    if lock:
+        # Lock request to prevent concurrent approve/reject via dashboard
+        query = query.with_for_update(of=PurchaseRequest)
+    req = (await db.execute(query)).scalar_one_or_none()
 
     if not req or req.agent.account_id != account_id:
         return ActionResult(
@@ -155,10 +156,55 @@ async def execute_action_token(
             message="Request has expired.",
         )
 
-    if action == "approve":
-        return await _execute_approve(db, redis, req, account_id)
+    return req
+
+
+async def preview_action_token(
+    db: AsyncSession, token: str
+) -> ActionPreview | ActionResult:
+    """Read a token without consuming it, for the email confirmation page."""
+    key = f"{_PREFIX}{token}"
+    raw = await get_redis().get(key)
+    data = _parse_token_data(raw, key) if raw else None
+    if data is None:
+        return _invalid()
+
+    req = await _load_pending_request(db, data, lock=False)
+    if isinstance(req, ActionResult):
+        return req
+
+    paired = str(data.get("paired_key", "")).removeprefix(_PREFIX)
+    if data["action"] == "approve":
+        return ActionPreview(req, approve_token=token, reject_token=paired)
+    return ActionPreview(req, approve_token=paired, reject_token=token)
+
+
+async def execute_action_token(
+    db: AsyncSession,
+    token: str,
+) -> ActionResult:
+    """Consume a one-time action token and execute the approve/reject.
+
+    Returns ActionResult with the outcome.
+    """
+    redis = get_redis()
+
+    # Atomically consume token and invalidate its paired token (approve/reject)
+    # via Lua script to prevent race condition where both are executed concurrently
+    key = f"{_PREFIX}{token}"
+    raw = await redis.eval(_CONSUME_TOKEN_SCRIPT, 1, key)  # type: ignore[misc]
+    data = _parse_token_data(raw, key) if raw else None
+    if data is None:
+        return _invalid()
+
+    req = await _load_pending_request(db, data, lock=True)
+    if isinstance(req, ActionResult):
+        return req
+
+    if data["action"] == "approve":
+        return await _execute_approve(db, redis, req, data["account_id"])
     else:
-        return await _execute_reject(db, redis, req, account_id)
+        return await _execute_reject(db, redis, req, data["account_id"])
 
 
 async def _execute_approve(

@@ -1,15 +1,31 @@
-"""Tests for shared approve/reject logic in request_actions service."""
+"""Tests for shared status transitions in request_actions service."""
 
+from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import joinedload
 
-from app.models import Account, Agent
+from app.models import Account, Agent, PurchaseRequest
 from app.services.request_actions import (
     approve_purchase_request,
+    expire_purchase_request,
+    refund_purchase_request,
     reject_purchase_request,
 )
+from app.services.spending import (
+    add_account_held,
+    add_account_spent,
+    add_held,
+    add_spent,
+    get_account_daily_held,
+    get_account_daily_spent,
+    get_daily_held,
+    get_daily_spent,
+)
+from app.utils import utcnow
 
 
 class TestApprovePurchaseRequest:
@@ -240,3 +256,170 @@ class TestRejectPurchaseRequest:
         payload = call.args[3]
         assert payload["request_id"] == pending_request.id
         assert payload["status"] == "rejected"
+
+
+async def _load(session: AsyncSession, req_id: str) -> PurchaseRequest:
+    result = await session.execute(
+        select(PurchaseRequest)
+        .options(joinedload(PurchaseRequest.agent).joinedload(Agent.account))
+        .where(PurchaseRequest.id == req_id)
+    )
+    return result.scalar_one()
+
+
+async def _add_request(db, redis, agent, account, status, expires_in, **fields):
+    """A request of 100 whose hold (pending) or spend is set in DB and Redis."""
+    req = PurchaseRequest(
+        agent_id=agent.id,
+        amount=Decimal("100.00"),
+        category="groceries",
+        status=status,
+        policy_check={"passed": True, "checks": []},
+        expires_at=utcnow() + timedelta(minutes=expires_in),
+        **fields,
+    )
+    db.add(req)
+    cur, tz = account.currency, account.timezone
+    if status == "pending":
+        agent.held += req.amount
+        account.account_held += req.amount
+        await add_held(redis, agent.id, req.amount, cur, tz)
+        await add_account_held(redis, account.id, req.amount, cur, tz)
+    else:
+        agent.spent += req.amount
+        account.account_spent += req.amount
+        await add_spent(redis, agent.id, req.amount, cur, tz)
+        await add_account_spent(redis, account.id, req.amount, cur, tz)
+    await db.commit()
+    return req
+
+
+class TestExpirePurchaseRequest:
+    """Every pending -> expired is one conditional UPDATE: the hold is
+    released only by the call that changed the row."""
+
+    async def _assert_held(self, db, redis, agent, account, amount):
+        await db.refresh(agent)
+        await db.refresh(account)
+        cur, tz = account.currency, account.timezone
+        assert agent.held == amount
+        assert account.account_held == amount
+        assert await get_daily_held(redis, agent.id, cur, tz) == amount
+        assert await get_account_daily_held(redis, account.id, cur, tz) == amount
+
+    async def test_concurrent_expiry_releases_hold_once(
+        self, db_engine, db, mock_redis, agent, account
+    ):
+        # A second pending request keeps a hold, so a double release would
+        # show up instead of being clamped at zero
+        req = await _add_request(db, mock_redis, agent, account, "pending", -5)
+        await _add_request(db, mock_redis, agent, account, "pending", 30)
+
+        sessions = async_sessionmaker(db_engine, expire_on_commit=False)
+        async with sessions() as s1, sessions() as s2:
+            # Both workers (loop, lazy GET) read the request while pending
+            stale1 = await _load(s1, req.id)
+            stale2 = await _load(s2, req.id)
+            assert await expire_purchase_request(s1, mock_redis, stale1) is True
+            assert await expire_purchase_request(s2, mock_redis, stale2) is False
+            assert stale2.status == "expired"
+
+        await self._assert_held(db, mock_redis, agent, account, Decimal("100.00"))
+
+    async def test_expiry_after_approve_changes_nothing(
+        self, db_engine, db, mock_redis, agent, account
+    ):
+        req = await _add_request(db, mock_redis, agent, account, "pending", -5)
+        await _add_request(db, mock_redis, agent, account, "pending", 30)
+
+        sessions = async_sessionmaker(db_engine, expire_on_commit=False)
+        async with sessions() as s1, sessions() as s2:
+            stale = await _load(s2, req.id)
+            await approve_purchase_request(
+                s1, mock_redis, await _load(s1, req.id), account.id
+            )
+            assert await expire_purchase_request(s2, mock_redis, stale) is False
+
+        await db.refresh(req)
+        assert req.status == "approved"
+        await self._assert_held(db, mock_redis, agent, account, Decimal("100.00"))
+        assert agent.spent == Decimal("100.00")
+
+
+class TestRefundPurchaseRequest:
+    """The owner returns agent-reported unspent money once."""
+
+    async def _assert_spent(self, db, redis, agent, account, amount):
+        await db.refresh(agent)
+        await db.refresh(account)
+        cur, tz = account.currency, account.timezone
+        assert agent.spent == amount
+        assert account.account_spent == amount
+        assert await get_daily_spent(redis, agent.id, cur, tz) == amount
+        assert await get_account_daily_spent(redis, account.id, cur, tz) == amount
+
+    async def test_failed_refunds_full_amount_once(
+        self, db_engine, db, mock_redis, agent, account
+    ):
+        req = await _add_request(db, mock_redis, agent, account, "failed", 30)
+        await _add_request(db, mock_redis, agent, account, "approved", 30)
+
+        sessions = async_sessionmaker(db_engine, expire_on_commit=False)
+        async with sessions() as s1, sessions() as s2:
+            stale1 = await _load(s1, req.id)
+            stale2 = await _load(s2, req.id)
+            assert await refund_purchase_request(s1, mock_redis, stale1) is True
+            assert await refund_purchase_request(s2, mock_redis, stale2) is False
+
+        await db.refresh(req)
+        assert req.refunded_amount == Decimal("100.00")
+        assert req.counted_amount == Decimal("0.00")
+        await self._assert_spent(db, mock_redis, agent, account, Decimal("100.00"))
+
+    async def test_lower_actual_refunds_difference(
+        self, db, mock_redis, agent, account
+    ):
+        req = await _add_request(
+            db,
+            mock_redis,
+            agent,
+            account,
+            "completed",
+            30,
+            actual_amount=Decimal("60.00"),
+        )
+        assert req.counted_amount == Decimal("100.00")
+
+        assert await refund_purchase_request(db, mock_redis, await _load(db, req.id))
+
+        assert req.refunded_amount == Decimal("40.00")
+        assert req.counted_amount == Decimal("60.00")
+        await self._assert_spent(db, mock_redis, agent, account, Decimal("60.00"))
+
+    async def test_nothing_to_refund(self, db, mock_redis, agent, account):
+        approved = await _add_request(db, mock_redis, agent, account, "approved", 30)
+        exact = await _add_request(
+            db,
+            mock_redis,
+            agent,
+            account,
+            "completed",
+            30,
+            actual_amount=Decimal("100.00"),
+        )
+        # x402 /report already applied the lower amount itself
+        x402 = await _add_request(
+            db,
+            mock_redis,
+            agent,
+            account,
+            "completed",
+            30,
+            actual_amount=Decimal("10.00"),
+            settlement_method="x402",
+        )
+        for req in (approved, exact, x402):
+            assert not await refund_purchase_request(
+                db, mock_redis, await _load(db, req.id)
+            )
+        await self._assert_spent(db, mock_redis, agent, account, Decimal("300.00"))

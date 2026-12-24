@@ -83,6 +83,47 @@ class TestHealthEndpoint:
         assert checks["postgres"].startswith("error:")
         assert checks["redis"].startswith("error:")
 
+    async def test_redis_memory_warning_alerts_but_stays_healthy(
+        self, client, mock_redis
+    ):
+        mock_redis.info = AsyncMock(
+            return_value={"used_memory": 120 * 2**20, "maxmemory": 128 * 2**20}
+        )
+        mock_check = AsyncMock()
+        with (
+            patch("app.main._check_health_alerts", mock_check),
+            patch("app.database.async_session", _mock_healthy_session()),
+        ):
+            resp = await client.get("/health")
+
+        assert resp.status_code == 200
+        assert "used 120 of 128 MB" in mock_check.call_args[0][0]["redis_memory"]
+
+    async def test_redis_info_failure_keeps_health_ok(self, client, mock_redis):
+        mock_redis.info = AsyncMock(side_effect=Exception("unknown command 'INFO'"))
+        mock_check = AsyncMock()
+        with (
+            patch("app.main._check_health_alerts", mock_check),
+            patch("app.database.async_session", _mock_healthy_session()),
+        ):
+            resp = await client.get("/health")
+
+        assert resp.status_code == 200
+        assert mock_check.call_args[0][0]["redis"] == "ok"
+
+    async def test_no_redis_memory_warning_below_threshold(self, client, mock_redis):
+        mock_redis.info = AsyncMock(
+            return_value={"used_memory": 50 * 2**20, "maxmemory": 128 * 2**20}
+        )
+        mock_check = AsyncMock()
+        with (
+            patch("app.main._check_health_alerts", mock_check),
+            patch("app.database.async_session", _mock_healthy_session()),
+        ):
+            await client.get("/health")
+
+        assert "redis_memory" not in mock_check.call_args[0][0]
+
 
 class TestHealthAlerts:
     """Test _check_health_alerts logic directly (no HTTP)."""

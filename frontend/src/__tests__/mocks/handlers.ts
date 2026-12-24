@@ -131,6 +131,14 @@ export const handlers = [
     }),
   ),
 
+  http.post(`${API}/requests/:id/refund`, ({ params }) =>
+    HttpResponse.json({
+      request_id: params.id,
+      status: "failed",
+      refunded_amount: "42.50",
+    }),
+  ),
+
   // Budget Rules
   http.get(`${API}/me/budget/rules`, () =>
     HttpResponse.json([mockBudgetRule()]),

@@ -413,14 +413,27 @@ async def health():
     except Exception as exc:
         checks["postgres"] = f"error: {exc}"
 
+    # Alert-only: Redis runs with noeviction, so at maxmemory writes fail and
+    # purchase requests get 500. Warn before that; /health stays 200.
+    warnings: dict[str, str] = {}
     try:
         redis = get_redis()
         await redis.ping()  # type: ignore[misc]
         checks["redis"] = "ok"
     except Exception as exc:
         checks["redis"] = f"error: {exc}"
+    if checks["redis"] == "ok":
+        try:
+            mem = await redis.info("memory")  # type: ignore[misc]
+            used, limit = int(mem["used_memory"]), int(mem["maxmemory"])
+            if limit and used > 0.8 * limit:
+                warnings["redis_memory"] = (
+                    f"used {used >> 20} of {limit >> 20} MB, writes fail at the limit"
+                )
+        except Exception:
+            logger.warning("Redis INFO memory unavailable", exc_info=True)
 
-    await _check_health_alerts(checks)
+    await _check_health_alerts({**checks, **warnings})
 
     all_ok = all(v == "ok" for v in checks.values())
     return JSONResponse(

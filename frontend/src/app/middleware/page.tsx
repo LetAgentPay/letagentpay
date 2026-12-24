@@ -6,7 +6,7 @@ import { PublicFooter } from "@/components/public-footer";
 export const metadata: Metadata = {
   title: "The policy layer for AI agent payments — LetAgentPay",
   description:
-    "One open-source engine that decides whether your agent's purchase is allowed — across fiat, x402, and any payment rail. Python and TypeScript SDKs, MCP server, REST.",
+    "One source-available engine that decides whether your agent's purchase is allowed. Python and TypeScript SDKs, MCP server, REST.",
 };
 
 export default function MiddlewarePage() {
@@ -23,9 +23,9 @@ export default function MiddlewarePage() {
           The policy layer between your agent and any payment rail
         </h1>
         <p className="mx-auto mt-6 max-w-2xl text-lg text-muted-foreground">
-          One open-source engine. Budgets, categories, schedules, approvals.
-          Plugs in front of Stripe, x402, or your own checkout. Same engine,
-          unified budget, every rail.
+          One source-available engine. Budgets, categories, schedules,
+          approvals. Your agent calls it before Stripe, your own checkout, or
+          x402 (experimental).
         </p>
         <div className="mt-10 flex flex-col items-center justify-center gap-4 sm:flex-row">
           <Link
@@ -50,7 +50,7 @@ export default function MiddlewarePage() {
           </a>
         </div>
         <p className="mt-6 text-xs text-muted-foreground">
-          Apache-2.0 · Self-hosted or SaaS · 9 framework guides · MCP-compatible
+          BSL 1.1 · Self-hosted or SaaS · 7 integration guides · MCP-compatible
         </p>
       </section>
 
@@ -86,7 +86,7 @@ if result.status == "auto_approved":
     )
 elif result.status == "pending":
     # human approval flow
-    show_pending_to_user(result.id)
+    show_pending_to_user(result.request_id)
 else:
     suggest_cheaper_alternative(agent)`}</code>
               </pre>
@@ -95,9 +95,10 @@ else:
               <h3 className="font-semibold">TypeScript — Vercel AI SDK tools</h3>
               <pre className="mt-3 overflow-x-auto rounded bg-muted p-4 text-xs">
                 <code>{`import { generateText } from "ai";
+import { anthropic } from "@ai-sdk/anthropic";
 import { createLetAgentPayTools } from "@letagentpay/ai";
 
-const tools = createLetAgentPayTools(process.env.LAP_TOKEN!);
+const tools = createLetAgentPayTools({ token: process.env.LAP_TOKEN });
 
 await generateText({
   model: anthropic("claude-sonnet-4-6"),
@@ -122,7 +123,7 @@ await generateText({
             {[
               {
                 title: "Stateful budgets",
-                desc: "Atomic Redis counters with PostgreSQL reconciliation. Per-request, daily, weekly, monthly, total — all checked together, no race conditions.",
+                desc: "Atomic Redis counters with PostgreSQL reconciliation. Per-request, daily, weekly, monthly, total — all checked together.",
               },
               {
                 title: "Category resolution",
@@ -130,19 +131,15 @@ await generateText({
               },
               {
                 title: "Schedule + auto-approve",
-                desc: "Cron-like windows per category. Threshold-based auto-approve for routine spend, escalation to human for unusual.",
-              },
-              {
-                title: "Multi-rail under one engine",
-                desc: "x402 USDC settlement and fiat purchases share the same budget and policy. Switch rails without rewriting governance.",
+                desc: "Time windows by day of week. Threshold-based auto-approve for routine spend, escalation to human for unusual.",
               },
               {
                 title: "Pending request flow built in",
-                desc: "Email/push/Telegram approval channels. Action tokens with TTL, atomic approval, full audit log — not a hack.",
+                desc: "Email/push/Telegram approval channels. Action tokens with TTL, atomic approval — not a hack.",
               },
               {
-                title: "Open-source and self-hostable",
-                desc: "Apache-2.0. Run on your own Postgres + Redis with docker-compose, or use the hosted SaaS. Same code, same APIs.",
+                title: "Source-available and self-hostable",
+                desc: "BSL 1.1, free to self-host. Run on your own Postgres + Redis with docker-compose, or use the hosted SaaS. Same code, same APIs.",
               },
             ].map((item) => (
               <div key={item.title} className="space-y-2">

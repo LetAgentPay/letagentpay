@@ -3,6 +3,7 @@ import json
 import uuid
 from datetime import timedelta
 
+import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,6 +34,11 @@ from app.services.policy_engine import (
 )
 from app.services.rate_limit import check_rate_limit
 from app.services.realtime import publish_event
+from app.services.request_actions import (
+    change_spent,
+    expire_purchase_request,
+    update_request_if,
+)
 from app.services.spending import (
     add_account_held,
     add_account_spent,
@@ -40,15 +46,17 @@ from app.services.spending import (
     add_spent,
     add_velocity,
     claim_velocity_log_slot,
-    remove_account_held,
-    remove_held,
 )
-from app.utils import clamp_zero, ensure_utc, utcnow
+from app.utils import ensure_utc, utcnow
 
 router = APIRouter(prefix="/api/v1/agent-api", tags=["agent-api"])
 
 
 _IDEMPOTENCY_TTL = 24 * 3600  # 24 hours
+# ponytail: a worker killed mid-request leaves the claim until this TTL runs out
+# (the client gets 409 meanwhile); a request slower than this could run twice.
+_IDEMPOTENCY_CLAIM_TTL = 300
+_IDEMPOTENCY_PROCESSING = "processing"
 _MAX_PENDING_REQUESTS = 100
 
 
@@ -71,13 +79,35 @@ async def create_purchase_request(
         except ValueError as e:
             raise HTTPException(status_code=429, detail=str(e))
 
-    # Idempotency: return cached response if same key was used before
-    if idempotency_key:
-        cache_key = f"idempotency:{agent.id}:{idempotency_key}"
-        cached = await redis.get(cache_key)
-        if cached:
-            return PurchaseRequestResponse(**json.loads(cached))
+    if not idempotency_key:
+        return await _create_purchase_request(body, agent, db, redis)
 
+    # Idempotency: claim the key atomically so concurrent retries can't both
+    # create a request. A finished key holds the cached response.
+    cache_key = f"idempotency:{agent.id}:{idempotency_key}"
+    claimed = await redis.set(
+        cache_key, _IDEMPOTENCY_PROCESSING, nx=True, ex=_IDEMPOTENCY_CLAIM_TTL
+    )
+    if not claimed:
+        cached = await redis.get(cache_key)
+        if cached and cached != _IDEMPOTENCY_PROCESSING:
+            return PurchaseRequestResponse(**json.loads(cached))
+        raise HTTPException(
+            status_code=409,
+            detail="A request with this Idempotency-Key is still being processed",
+        )
+    try:
+        resp = await _create_purchase_request(body, agent, db, redis)
+    except BaseException:
+        await redis.delete(cache_key)  # let the client retry with the same key
+        raise
+    await redis.set(cache_key, resp.model_dump_json(), ex=_IDEMPOTENCY_TTL)
+    return resp
+
+
+async def _create_purchase_request(
+    body: CreatePurchaseRequest, agent: Agent, db: AsyncSession, redis: aioredis.Redis
+) -> PurchaseRequestResponse:
     # Resolve category (per-account aliases + AI fallback)
     resolved_category, original_category, category_status = await resolve_category(
         body.category, agent.account_id, db
@@ -175,10 +205,6 @@ async def create_purchase_request(
                     policy_check=policy_check_data,
                     auto_approved=False,
                 )
-                if idempotency_key:
-                    await redis.set(
-                        cache_key, resp.model_dump_json(), ex=_IDEMPOTENCY_TTL
-                    )
                 return resp
 
         # Rejected by agent policy — save but don't create pending request
@@ -224,8 +250,6 @@ async def create_purchase_request(
             policy_check=policy_check_data,
             auto_approved=False,
         )
-        if idempotency_key:
-            await redis.set(cache_key, resp.model_dump_json(), ex=_IDEMPOTENCY_TTL)
         return resp
 
     # Run account-level budget rules
@@ -291,8 +315,6 @@ async def create_purchase_request(
                 policy_check=policy_check_data,
                 auto_approved=False,
             )
-            if idempotency_key:
-                await redis.set(cache_key, resp.model_dump_json(), ex=_IDEMPOTENCY_TTL)
             return resp
         # Add account-level checks to the result
         checks.extend(acct_checks)
@@ -395,8 +417,6 @@ async def create_purchase_request(
             auto_approved=True,
             budget_remaining=agent.budget - agent.spent - agent.held,
         )
-        if idempotency_key:
-            await redis.set(cache_key, resp.model_dump_json(), ex=_IDEMPOTENCY_TTL)
         return resp
 
     # Manual approval needed
@@ -504,8 +524,6 @@ async def create_purchase_request(
         auto_approved=False,
         expires_at=expires_at,
     )
-    if idempotency_key:
-        await redis.set(cache_key, resp.model_dump_json(), ex=_IDEMPOTENCY_TTL)
     return resp
 
 
@@ -560,7 +578,9 @@ async def get_request_status(
     db: AsyncSession = Depends(get_db),
 ):
     result = await db.execute(
-        select(PurchaseRequest).where(
+        select(PurchaseRequest)
+        .options(joinedload(PurchaseRequest.agent).joinedload(Agent.account))
+        .where(
             PurchaseRequest.id == request_id,
             PurchaseRequest.agent_id == agent.id,
         )
@@ -569,34 +589,8 @@ async def get_request_status(
     if not req:
         raise HTTPException(status_code=404, detail="Request not found")
 
-    # Check expiry — release hold if expired
     if req.status == "pending" and ensure_utc(req.expires_at) < utcnow():
-        req.status = "expired"
-        await db.execute(
-            update(Agent)
-            .where(Agent.id == req.agent_id)
-            .values(held=clamp_zero(Agent.held - req.amount))
-        )
-        # Load account for hold release
-        agent_result = await db.execute(
-            select(Agent)
-            .options(joinedload(Agent.account))
-            .where(Agent.id == req.agent_id)
-        )
-        agent_obj = agent_result.scalar_one()
-        await db.execute(
-            update(Account)
-            .where(Account.id == agent_obj.account_id)
-            .values(account_held=clamp_zero(Account.account_held - req.amount))
-        )
-        await db.commit()
-        redis = get_redis()
-        tz = agent_obj.account.timezone
-        req_currency = req.currency or agent_obj.account.currency
-        await remove_held(redis, req.agent_id, req.amount, req_currency, tz)
-        await remove_account_held(
-            redis, agent_obj.account_id, req.amount, req_currency, tz
-        )
+        await expire_purchase_request(db, get_redis(), req)
 
     return {
         "request_id": req.id,
@@ -616,7 +610,9 @@ async def confirm_purchase(
     db: AsyncSession = Depends(get_db),
 ):
     result = await db.execute(
-        select(PurchaseRequest).where(
+        select(PurchaseRequest)
+        .options(joinedload(PurchaseRequest.agent).joinedload(Agent.account))
+        .where(
             PurchaseRequest.id == request_id,
             PurchaseRequest.agent_id == agent.id,
         )
@@ -625,65 +621,35 @@ async def confirm_purchase(
     if not req:
         raise HTTPException(status_code=404, detail="Request not found")
 
-    if req.status not in ("approved", "auto_approved"):
+    # The agent's word never lowers spent: a failure or a lower actual amount
+    # stays counted until the owner refunds it (POST /requests/{id}/refund).
+    values: dict = {
+        "status": "completed" if body.success else "failed",
+        "completed_at": utcnow(),
+    }
+    if body.success and body.actual_amount is not None:
+        values["actual_amount"] = body.actual_amount
+    if body.receipt_url is not None:
+        values["receipt_url"] = body.receipt_url
+    # Conditional UPDATE: a repeated or concurrent confirm cannot apply twice
+    if not await update_request_if(
+        db,
+        req,
+        PurchaseRequest.status.in_(("approved", "auto_approved")),
+        **values,
+    ):
         raise HTTPException(
             status_code=400,
             detail=f"Cannot confirm request with status '{req.status}'",
         )
 
-    req.status = "completed" if body.success else "failed"
-    req.completed_at = utcnow()
-
-    # Load agent with account for timezone
-    agent_result = await db.execute(
-        select(Agent).options(joinedload(Agent.account)).where(Agent.id == agent.id)
-    )
-    agent_with_account = agent_result.scalar_one()
-    tz = agent_with_account.account.timezone
-    account_id = agent_with_account.account_id
-
-    req_currency = req.currency or agent_with_account.account.currency
-
-    if not body.success:
-        # Purchase failed — refund the spent amount
-        await db.execute(
-            update(Agent)
-            .where(Agent.id == agent.id)
-            .values(spent=clamp_zero(Agent.spent - req.amount))
-        )
-        await db.execute(
-            update(Account)
-            .where(Account.id == account_id)
-            .values(account_spent=clamp_zero(Account.account_spent - req.amount))
-        )
-        redis = get_redis()
-        await add_spent(redis, agent.id, -req.amount, req_currency, tz)
-        await add_account_spent(redis, account_id, -req.amount, req_currency, tz)
-    elif body.actual_amount is not None:
-        # Adjust spent if actual amount differs
-        diff = body.actual_amount - req.amount
-        if diff != 0:
-            await db.execute(
-                update(Agent)
-                .where(Agent.id == agent.id)
-                .values(spent=Agent.spent + diff)
-            )
-            redis = get_redis()
-            await add_spent(redis, agent.id, diff, req_currency, tz)
-            await db.execute(
-                update(Account)
-                .where(Account.id == account_id)
-                .values(account_spent=Account.account_spent + diff)
-            )
-            await add_account_spent(redis, account_id, diff, req_currency, tz)
-        req.actual_amount = body.actual_amount
-
-    if body.receipt_url is not None:
-        req.receipt_url = body.receipt_url
-
-    await db.commit()
-
     redis = get_redis()
+    if body.success and body.actual_amount and body.actual_amount > req.amount:
+        # Fail-safe: count the higher actual amount (commits)
+        await change_spent(db, redis, req, body.actual_amount - req.amount)
+    else:
+        await db.commit()
+
     await publish_event(
         redis,
         agent.id,

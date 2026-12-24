@@ -54,12 +54,12 @@ class TestPurchaseLifecycle:
         assert confirm_resp.status_code == 200
         assert confirm_resp.json()["status"] == "completed"
 
-        # Verify budget adjusted for actual amount
+        # A lower actual amount reported by the agent does not lower spend
         budget_resp2 = await client.get(
             "/api/v1/agent-api/budget",
             headers={"Authorization": f"Bearer {token}"},
         )
-        assert Decimal(budget_resp2.json()["spent"]) == Decimal("95.50")
+        assert Decimal(budget_resp2.json()["spent"]) == Decimal("100.00")
 
     async def test_pending_then_manual_approve(
         self, client, db, mock_redis, agent, account
@@ -180,7 +180,7 @@ class TestPurchaseLifecycle:
     async def test_confirm_failed_purchase_refunds(
         self, client, db, mock_redis, agent, account
     ):
-        """Auto-approved → confirmed as failed → spent refunded."""
+        """Auto-approved → confirmed as failed → owner refunds → spent returned."""
         token = agent.token
         resp = await client.post(
             "/api/v1/agent-api/requests",
@@ -198,7 +198,21 @@ class TestPurchaseLifecycle:
         )
         assert confirm_resp.json()["status"] == "failed"
 
-        # Verify refund
+        # The agent's report alone does not return the money
+        budget_resp = await client.get(
+            "/api/v1/agent-api/budget",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert Decimal(budget_resp.json()["spent"]) == Decimal("200.00")
+
+        # The owner refunds it once
+        client.cookies.set("access_token", make_jwt(account.id, account.email))
+        refund_resp = await client.post(f"/api/v1/requests/{request_id}/refund")
+        assert refund_resp.status_code == 200
+        again = await client.post(f"/api/v1/requests/{request_id}/refund")
+        assert again.status_code == 400
+        client.cookies.clear()
+
         budget_resp = await client.get(
             "/api/v1/agent-api/budget",
             headers={"Authorization": f"Bearer {token}"},

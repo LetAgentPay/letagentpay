@@ -14,7 +14,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
-    event,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -92,11 +92,11 @@ class Agent(Base):
     held: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"))
     policy: Mapped[dict | None] = mapped_column(JSONB)
     policy_text: Mapped[str | None] = mapped_column(Text)
-    token: Mapped[str] = mapped_column(
-        String(64),
-        unique=True,
-        index=True,
-        default=lambda: f"agt_{secrets.token_urlsafe(32)}",
+    # Plaintext token column of code before migration 0006 (which emptied it).
+    # Never written now; read only to migrate rows old code created during a
+    # deploy. Drop once no deployed version maps it.
+    legacy_token: Mapped[str | None] = mapped_column(
+        "token", String(64), unique=True, index=True, nullable=True
     )
     token_hash: Mapped[str | None] = mapped_column(
         String(64), unique=True, index=True, nullable=True
@@ -124,16 +124,21 @@ class Agent(Base):
     policy_logs: Mapped[list["PolicyLog"]] = relationship(back_populates="agent")
     wallets: Mapped[list["AgentWallet"]] = relationship(back_populates="agent")
 
+    # Raw token: set only on the instance that issued it (absent on rows loaded
+    # from the DB), never persisted.
+    __allow_unmapped__ = True  # lets the plain `token` annotation stay unmapped
+    token: str
 
-@event.listens_for(Agent, "before_insert")
-def _agent_set_token_hash(mapper, connection, target):
-    """Ensure token_hash is set before INSERT (covers column defaults).
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        if self.token_hash is None:
+            self.issue_token()
 
-    Note: this event fires reliably on sync drivers (psycopg2) and PostgreSQL.
-    For async drivers, call ensure_token_hash() after flush as a safety net.
-    """
-    if target.token and not target.token_hash:
-        target.token_hash = hash_token(target.token)
+    def issue_token(self) -> str:
+        """Generate a new API token; store only its hash, return the raw value."""
+        self.token = f"agt_{secrets.token_urlsafe(32)}"
+        self.token_hash = hash_token(self.token)
+        return self.token
 
 
 class PurchaseRequest(Base):
@@ -155,6 +160,9 @@ class PurchaseRequest(Base):
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     actual_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    # Returned to the budget by the owner (agent-reported failure or lower
+    # actual amount); set once, see services/request_actions.py
+    refunded_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     receipt_url: Mapped[str | None] = mapped_column(Text)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
@@ -167,14 +175,34 @@ class PurchaseRequest(Base):
     settlement_method: Mapped[str | None] = mapped_column(String(20))
     settlement_currency: Mapped[str | None] = mapped_column(String(10))
     settlement_network: Mapped[str | None] = mapped_column(String(30))
-    tx_hash: Mapped[str | None] = mapped_column(String(66))
+    # EVM tx hash (66 chars) or Solana signature (87-88 chars)
+    tx_hash: Mapped[str | None] = mapped_column(String(88))
     amount_usd: Mapped[Decimal | None] = mapped_column(Numeric(18, 6))
 
     agent: Mapped["Agent"] = relationship(back_populates="requests")
 
+    @property
+    def counted_amount(self) -> Decimal:
+        """What this request holds or spends in the counters: a higher actual
+        amount counts; a failure or lower amount only after an owner refund."""
+        if self.settlement_method == "x402" and self.actual_amount is not None:
+            # /x402/report already moved spend to the actual amount
+            counted = self.actual_amount
+        else:
+            counted = max(self.amount, self.actual_amount or self.amount)
+        return counted - (self.refunded_amount or 0)
+
     __table_args__ = (
         Index("ix_requests_agent_status", "agent_id", "status"),
         Index("ix_requests_agent_created", "agent_id", "created_at"),
+        # One on-chain transaction can settle only one authorization
+        Index(
+            "ix_requests_tx_hash",
+            "tx_hash",
+            unique=True,
+            postgresql_where=text("tx_hash IS NOT NULL"),
+            sqlite_where=text("tx_hash IS NOT NULL"),
+        ),
     )
 
 

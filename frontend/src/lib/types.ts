@@ -87,6 +87,8 @@ export interface PurchaseRequestItem {
   status: string;
   rejection_reason: string | null;
   actual_amount: string | null;
+  refunded_amount?: string | null;
+  refundable_amount?: string | null;
   receipt_url: string | null;
   settlement_method: string | null;
   settlement_currency: string | null;

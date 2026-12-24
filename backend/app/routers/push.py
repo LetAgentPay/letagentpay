@@ -6,7 +6,7 @@ from app.config import settings
 from app.database import get_db
 from app.dependencies import get_current_account
 from app.models import Account, PushSubscription
-from app.schemas import PushSubscribeRequest
+from app.schemas import PushSubscribeRequest, PushUnsubscribeRequest
 
 router = APIRouter(prefix="/api/v1/push", tags=["push"])
 
@@ -66,7 +66,7 @@ async def subscribe(
 
 @router.delete("/subscribe")
 async def unsubscribe(
-    body: PushSubscribeRequest,
+    body: PushUnsubscribeRequest,
     account: Account = Depends(get_current_account),
     db: AsyncSession = Depends(get_db),
 ):

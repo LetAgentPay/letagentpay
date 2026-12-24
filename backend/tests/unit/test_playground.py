@@ -6,7 +6,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Account, Agent, AgentWallet
+from app.models import Account, Agent, AgentWallet, hash_token
 from app.services.playground import (
     PLAYGROUND_EMAIL_DOMAIN,
     PLAYGROUND_POLICY_PRESETS,
@@ -59,7 +59,7 @@ class TestPlaygroundSession:
 
         # Verify DB records created
         result = await db.execute(
-            select(Agent).where(Agent.token == data["agent_token"])
+            select(Agent).where(Agent.token_hash == hash_token(data["agent_token"]))
         )
         agent = result.scalar_one()
         assert agent.is_sandbox is True

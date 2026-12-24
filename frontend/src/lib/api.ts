@@ -230,6 +230,12 @@ export const api = {
       { method: "POST" },
     ),
 
+  refundRequest: (requestId: string) =>
+    request<{ request_id: string; status: string; refunded_amount: string }>(
+      `/requests/${requestId}/refund`,
+      { method: "POST" },
+    ),
+
   // Stats
   getSpendingStats: (agentId: string) =>
     request<{ spent_today: string; spent_week: string; spent_month: string }>(

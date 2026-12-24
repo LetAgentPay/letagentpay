@@ -112,7 +112,7 @@ If you're building your own agent integration:
 ## Links
 
 - [LetAgentPay](https://letagentpay.com) — Dashboard & playground
-- [GitHub](https://github.com/LetAgentPay/letagentpay) — Main repo (open source)
+- [GitHub](https://github.com/LetAgentPay/letagentpay) — Main repo (source-available, BSL 1.1)
 - [Agent API Reference](https://letagentpay.com/developers)
 
 ## License

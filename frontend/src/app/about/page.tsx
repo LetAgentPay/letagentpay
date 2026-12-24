@@ -97,10 +97,11 @@ export default function AboutPage() {
             Each agent gets a unique Bearer token. When your AI agent wants to
             make a purchase, it calls our API (or uses the SDK or MCP server)
             with the amount, category, merchant, and a short description. The
-            request goes through <strong className="text-foreground">8 policy checks</strong>:
+            request goes through <strong className="text-foreground">9 policy checks</strong>:
           </p>
           <ol className="mt-4 list-inside list-decimal space-y-2 text-base text-muted-foreground">
             <li><strong className="text-foreground">Agent status</strong> — is the agent active?</li>
+            <li><strong className="text-foreground">Velocity</strong> — is the agent sending requests faster than its per-minute or per-hour cap?</li>
             <li><strong className="text-foreground">Category</strong> — is this spending category allowed?</li>
             <li><strong className="text-foreground">Per-request limit</strong> — does this single purchase exceed the cap?</li>
             <li><strong className="text-foreground">Schedule</strong> — is spending allowed right now (day, time)?</li>
@@ -164,11 +165,12 @@ export default function AboutPage() {
           </p>
           <p className="mt-3 leading-relaxed text-muted-foreground">
             This works for both <strong className="text-foreground">fiat payments</strong> (Stripe,
-            cards, bank transfers) and <strong className="text-foreground">crypto-micropayments</strong> via
+            cards, bank transfers) and, experimentally, <strong className="text-foreground">crypto-micropayments</strong> via
             the x402 protocol (USDC on Base). For x402, the agent asks LetAgentPay
             for authorization before signing an on-chain transaction, then reports
-            the transaction hash for audit. Same policy engine, same dashboard —
-            different payment rail.
+            the transaction hash. x402 runs fewer checks than fiat requests (no
+            velocity, schedule, account rules, or manual approval), and amounts
+            are reported by the agent, not verified on-chain.
           </p>
           <p className="mt-3 leading-relaxed text-muted-foreground">
             This design means there&apos;s no vendor lock-in and no need to change
@@ -210,9 +212,10 @@ export default function AboutPage() {
               that the engine can enforce deterministically.
             </li>
             <li>
-              <strong className="text-foreground">x402 crypto controls</strong> — for on-chain
-              payments: allowed blockchains, domain whitelists/blacklists, per-request
-              limits in USDC, and automatic stablecoin depeg protection.
+              <strong className="text-foreground">x402 crypto controls (experimental)</strong> — for on-chain
+              payments: the agent&apos;s categories, per-request and daily/weekly/monthly
+              limits, and automatic stablecoin depeg protection. Chain and domain
+              allowlists can&apos;t be configured yet.
             </li>
           </ul>
         </section>
@@ -237,7 +240,7 @@ export default function AboutPage() {
                 If your team uses AI agents for procurement, infrastructure
                 provisioning, or SaaS management, LetAgentPay adds the financial
                 controls you need. Set team-wide budgets, review unusual
-                purchases, and maintain a complete audit trail — without slowing
+                purchases, and keep a log of requests and decisions — without slowing
                 down routine operations.
               </p>
             </div>
@@ -245,9 +248,9 @@ export default function AboutPage() {
               <h3 className="font-semibold">Individuals with AI assistants</h3>
               <p className="mt-1 text-base text-muted-foreground">
                 If you give your personal AI assistant access to paid services —
-                booking, shopping, subscriptions — LetAgentPay ensures it stays
-                within the boundaries you set. You see and approve every
-                purchase before the money leaves your account.
+                booking, shopping, subscriptions — LetAgentPay checks every
+                purchase it asks about against the boundaries you set. Anything
+                that doesn&apos;t qualify for auto-approval waits for you.
               </p>
             </div>
           </div>
@@ -257,7 +260,7 @@ export default function AboutPage() {
         <section className="mt-10">
           <h2 className="text-xl font-bold">How to integrate</h2>
           <p className="mt-3 leading-relaxed text-muted-foreground">
-            LetAgentPay offers three integration methods:
+            LetAgentPay offers these integration methods:
           </p>
           <ul className="mt-4 space-y-3 text-base text-muted-foreground">
             <li>
@@ -275,10 +278,10 @@ export default function AboutPage() {
               Bearer token authentication. Works with any language or framework.
             </li>
             <li>
-              <strong className="text-foreground">x402 Protocol</strong> — policy middleware for
+              <strong className="text-foreground">x402 Protocol (experimental)</strong> — authorization for
               on-chain crypto-micropayments. Agents authorize payments via{" "}
               <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">POST /x402/authorize</code>,
-              sign with their own wallet, and report transaction hashes for audit.
+              sign with their own wallet, and report transaction hashes.
             </li>
           </ul>
           <p className="mt-4 text-base text-muted-foreground">
@@ -296,7 +299,7 @@ export default function AboutPage() {
           <ul className="mt-4 space-y-3 text-base text-muted-foreground">
             <li>
               <strong className="text-foreground">Pre-payment, not post-payment.</strong>{" "}
-              Approval happens before the money moves. You don&apos;t find out after the fact.
+              The agent asks before it pays, not after. You don&apos;t find out after the fact.
             </li>
             <li>
               <strong className="text-foreground">Deterministic enforcement.</strong>{" "}
@@ -310,8 +313,7 @@ export default function AboutPage() {
             </li>
             <li>
               <strong className="text-foreground">Full transparency.</strong>{" "}
-              Every request, every check result, every decision is logged.
-              Complete audit trail from day one.
+              Requests, check results, and decisions are logged from day one.
             </li>
             <li>
               <strong className="text-foreground">No lock-in.</strong>{" "}

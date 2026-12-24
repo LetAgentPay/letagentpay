@@ -385,6 +385,115 @@ class TestX402Report:
         )
         assert resp.status_code == 409
 
+    async def _authorize(self, client, agent) -> str:
+        resp = await client.post(
+            "/api/v1/x402/authorize",
+            json={
+                "payment_requirements": {
+                    "scheme": "exact",
+                    "network": "eip155:84532",
+                    "amount": "50000",
+                    "asset": "USDC",
+                    "pay_to": "0xRecipient",
+                },
+                "max_amount_usd": 0.05,
+            },
+            headers=_auth_header(agent),
+        )
+        return resp.json()["authorization_id"]
+
+    @patch(
+        "app.services.exchange_rates.to_usd",
+        new_callable=AsyncMock,
+        return_value=Decimal("0.05"),
+    )
+    async def test_report_solana_signature(self, mock_to_usd, client, db, x402_agent):
+        """88-char Solana signatures fit the column (VARCHAR(66) used to 500)."""
+        sig = "5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3ZpRzrFmBV6UjKdiSZkQUW"
+        assert len(sig) == 88
+        assert PurchaseRequest.__table__.c.tx_hash.type.length >= 88
+
+        auth_id = await self._authorize(client, x402_agent)
+        resp = await client.post(
+            "/api/v1/x402/report",
+            json={"authorization_id": auth_id, "tx_hash": sig},
+            headers=_auth_header(x402_agent),
+        )
+        assert resp.status_code == 200
+        pr = await db.get(PurchaseRequest, auth_id)
+        assert pr.tx_hash == sig
+
+    @patch(
+        "app.services.exchange_rates.to_usd",
+        new_callable=AsyncMock,
+        return_value=Decimal("0.05"),
+    )
+    async def test_report_failed_authorization_rejected(
+        self, mock_to_usd, client, db, x402_agent
+    ):
+        """A failed (e.g. confirmed as failed, then refunded) authorization
+        cannot be reopened by /report."""
+        auth_id = await self._authorize(client, x402_agent)
+        pr = await db.get(PurchaseRequest, auth_id)
+        pr.status = "failed"
+        await db.commit()
+
+        resp = await client.post(
+            "/api/v1/x402/report",
+            json={
+                "authorization_id": auth_id,
+                "tx_hash": "0x" + "ab" * 32,
+                "actual_amount_usd": 0.01,
+            },
+            headers=_auth_header(x402_agent),
+        )
+        assert resp.status_code == 409
+        await db.refresh(pr)
+        assert pr.status == "failed"
+
+    def test_counted_amount_uses_reported_x402_amount(self):
+        """Reconciliation must match /report, which moved spend to actual."""
+        x402 = PurchaseRequest(
+            amount=Decimal("10"), actual_amount=Decimal("4"), settlement_method="x402"
+        )
+        card = PurchaseRequest(amount=Decimal("10"), actual_amount=Decimal("4"))
+        assert x402.counted_amount == Decimal("4")
+        assert card.counted_amount == Decimal("10")
+
+    @patch(
+        "app.services.exchange_rates.to_usd",
+        new_callable=AsyncMock,
+        return_value=Decimal("0.05"),
+    )
+    async def test_report_tx_hash_reused_for_other_authorization(
+        self, mock_to_usd, client, db, x402_agent
+    ):
+        """The unique index rejects one tx settling two authorizations."""
+        tx = "0x" + "ab" * 32
+        first = await self._authorize(client, x402_agent)
+        second = await self._authorize(client, x402_agent)
+
+        resp1 = await client.post(
+            "/api/v1/x402/report",
+            json={"authorization_id": first, "tx_hash": tx},
+            headers=_auth_header(x402_agent),
+        )
+        assert resp1.status_code == 200
+
+        resp2 = await client.post(
+            "/api/v1/x402/report",
+            json={"authorization_id": second, "tx_hash": tx},
+            headers=_auth_header(x402_agent),
+        )
+        assert resp2.status_code == 409
+        assert resp2.json()["detail"] == (
+            "Transaction hash already used for another authorization"
+        )
+        pr = await db.get(PurchaseRequest, second)
+        await db.refresh(pr)
+        assert pr.tx_hash is None
+        assert pr.status != "completed"
+
     async def test_report_not_found(self, client, x402_agent):
         resp = await client.post(
             "/api/v1/x402/report",

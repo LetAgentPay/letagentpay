@@ -71,7 +71,7 @@ Account (human user)
 └── settings (request_expiry_minutes)
 
 Agent (AI agent, belongs to Account)
-├── id, name, description, token (agt_...)
+├── id, name, description, token_hash (SHA-256 of agt_...)
 ├── status (active/paused), budget, spent, held
 ├── policy_json (rules), auto_approve_threshold
 └── allowed_categories, schedule, daily/weekly/monthly limits
@@ -152,7 +152,7 @@ The **Manual** tab on the same page. Provides a form with fields for all policy 
 5. **Sliding session**: JWT auto-refreshes on activity (when >50% of lifetime has passed)
 
 ### Agent API (AI agents)
-1. Bearer token generated when creating an agent (`agt_...`)
+1. Bearer token generated when creating an agent (`agt_...`). Only its SHA-256 (`token_hash`) is stored; the token itself is shown once — in the create or `regenerate-token` response
 2. Agent sends token in `Authorization: Bearer agt_...` header
 3. Token is bound to a specific agent → access only to own data
 
@@ -191,6 +191,8 @@ When a purchase request goes to `pending`, the account owner is notified via all
 ### Action tokens
 
 Action tokens enable approve/reject directly from email links or Telegram buttons without logging in. Each token is one-time, stored in Redis, and expires together with the purchase request (TTL = `request_expiry_minutes`). Once used, the token is deleted.
+
+The email link (`GET /api/v1/requests/action?token=…`) only shows a confirmation page with the amount and Approve / Reject buttons, and doesn't consume the token: mail scanners and link previews open every link in a message. The action runs on a `POST` to the same URL with the token in the form body; a repeated `POST` changes nothing. Telegram buttons act right away through a callback.
 
 ### Notification dispatcher
 

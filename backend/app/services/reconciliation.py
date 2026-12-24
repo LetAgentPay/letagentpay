@@ -30,8 +30,9 @@ logger = logging.getLogger(__name__)
 # How often to run (seconds)
 _INTERVAL = 3600  # 1 hour
 
-# Statuses that contribute to "spent" counters
-_SPENT_STATUSES = ("approved", "auto_approved", "completed")
+# Statuses that contribute to "spent" counters (failed stays counted until
+# the owner refunds it, see PurchaseRequest.counted_amount)
+_SPENT_STATUSES = ("approved", "auto_approved", "completed", "failed")
 # Statuses that contribute to "hold" counters
 _HOLD_STATUSES = ("pending",)
 
@@ -111,7 +112,7 @@ async def _reconcile() -> int:
 
             for req in requests:
                 req_currency = req.currency or currency
-                amount_subunits = _to_subunits(req.amount)
+                amount_subunits = _to_subunits(req.counted_amount)
                 local_created = req.created_at.astimezone(tz)
                 req_daily = local_created.strftime("%Y-%m-%d")
                 req_weekly = local_created.strftime("%G-W%V")

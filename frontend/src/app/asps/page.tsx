@@ -54,6 +54,7 @@ const MISSION_EXAMPLE = `{
 
 const CHECKS = [
   { name: "Agent status", desc: "Is the agent active?" },
+  { name: "Velocity", desc: "Is the agent sending requests faster than its per-minute or per-hour cap?" },
   { name: "Category", desc: "Is this spending category allowed?" },
   { name: "Per-request limit", desc: "Does this single purchase exceed the cap?" },
   { name: "Schedule", desc: "Is spending allowed right now?" },
@@ -234,10 +235,11 @@ export default function AspsPage() {
       {/* v1: 9 Checks */}
       <section className="border-t bg-muted/50">
         <div className="mx-auto max-w-4xl px-4 py-20">
-          <h2 className="text-2xl font-bold">9 standard checks</h2>
+          <h2 className="text-2xl font-bold">9 standard checks, then account rules</h2>
           <p className="mt-3 text-muted-foreground">
             Every spending request is evaluated against these checks, in order.
-            All checks run (no short-circuit) to provide a complete report.
+            All checks run to provide a complete report, except that a failed
+            velocity check may stop evaluation early.
           </p>
           <div className="mt-8 grid gap-3 sm:grid-cols-3">
             {CHECKS.map((check, i) => (

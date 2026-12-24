@@ -8,13 +8,15 @@ const mockMyRequests = vi.fn();
 const mockConfirmPurchase = vi.fn();
 
 vi.mock("letagentpay", () => ({
-  LetAgentPay: vi.fn().mockImplementation(() => ({
-    requestPurchase: mockRequestPurchase,
-    checkBudget: mockCheckBudget,
-    listCategories: mockListCategories,
-    myRequests: mockMyRequests,
-    confirmPurchase: mockConfirmPurchase,
-  })),
+  LetAgentPay: vi.fn(function () {
+    return {
+      requestPurchase: mockRequestPurchase,
+      checkBudget: mockCheckBudget,
+      listCategories: mockListCategories,
+      myRequests: mockMyRequests,
+      confirmPurchase: mockConfirmPurchase,
+    };
+  }),
   LetAgentPayError: class extends Error {
     status: number;
     constructor(status: number, message: string) {

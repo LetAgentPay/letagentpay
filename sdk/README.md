@@ -48,7 +48,7 @@ result = call_openai("Analyze this document")
 
 ## x402 Crypto-Micropayments
 
-Authorize on-chain USDC payments via the x402 protocol. Same policy engine, same token — different payment rail.
+Experimental. Ask for authorization before an on-chain USDC payment via the x402 protocol. Same token, but fewer checks than `request_purchase()` (no velocity, schedule, account rules or manual approval), and amounts are reported by the agent, not verified on-chain.
 
 ```python
 client = LetAgentPay(token="agt_xxx")
@@ -57,7 +57,7 @@ client = LetAgentPay(token="agt_xxx")
 auth = client.x402.authorize(
     amount_usd=0.05,
     asset="USDC",
-    network="eip155:8453",       # Base mainnet
+    network="eip155:84532",      # Base Sepolia
     pay_to="0xMerchant...",
     resource_url="https://api.example.com/data",
 )

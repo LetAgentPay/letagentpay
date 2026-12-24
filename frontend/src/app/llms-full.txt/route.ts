@@ -100,6 +100,8 @@ After a request is approved, confirm the actual purchase result.
 }
 \`\`\`
 
+Data the agent reports never lowers spending automatically. \`success: true\` with \`actual_amount\` at or below the approved amount → \`completed\`, spend stays at the approved amount (the owner can refund the difference in the dashboard). \`actual_amount\` above the approved amount → the higher amount counts. \`success: false\` → \`failed\`, spend is not returned until the owner refunds it. A request can be confirmed once; a repeated call returns 400.
+
 ### GET /budget — Get Agent Budget
 
 **Response:**
@@ -117,21 +119,21 @@ After a request is approved, confirm the actual purchase result.
 
 ### GET /policy — Get Agent Policy
 
-Returns the JSON policy configured for this agent.
+Returns \`{"policy": {...}}\` — the JSON policy configured for this agent.
 
 ### GET /categories — List Valid Categories
 
-Returns all valid category strings.
+Returns \`{"categories": [...]}\` — all valid category strings.
 
 ## Request Lifecycle
 
 1. Agent sends \`POST /requests\` with amount, category, description
-2. Policy engine runs 10 standard checks (ASPS v1.1): status, velocity (requests_per_minute / requests_per_hour), category, per-request limit, schedule, daily/weekly/monthly limits, budget, account-level budget rules
+2. Policy engine runs 9 standard checks (ASPS v1.1): status, velocity (requests_per_minute / requests_per_hour), category, per-request limit, schedule, daily/weekly/monthly limits, budget; then account-level budget rules
 3. If all checks pass AND auto-approve criteria met → \`auto_approved\` (immediate)
 4. If all checks pass but no auto-approve → \`pending\` (human reviews in dashboard)
 5. If any check fails → \`rejected\` (with detailed policy_check explaining why)
 6. For pending requests: funds are held (reserved) immediately. Human approves/rejects within configurable timeout (default 30 min, or expires). On expiry/reject, held funds are released
-7. After approval: agent calls \`POST /requests/{id}/confirm\` with actual result
+7. After approval: agent calls \`POST /requests/{id}/confirm\` with the actual result (once). A failure or a lower amount stays counted until the owner refunds it in the dashboard
 
 ## Python SDK
 
@@ -140,12 +142,13 @@ pip install letagentpay
 \`\`\`
 
 \`\`\`python
+import time
 from letagentpay import LetAgentPay
 
 client = LetAgentPay(token="agt_your_token")
 
 # Submit a purchase request
-result = client.purchase(
+result = client.request_purchase(
     amount=49.99,
     category="groceries",
     merchant_name="Whole Foods",
@@ -154,15 +157,20 @@ result = client.purchase(
 
 if result.status == "auto_approved":
     # Proceed with purchase
-    client.confirm(result.request_id, success=True, actual_amount=47.50)
+    client.confirm_purchase(result.request_id, success=True, actual_amount=47.50)
 elif result.status == "pending":
-    # Wait for human approval
-    final = client.wait_for_decision(result.request_id, timeout=300)
-    if final.status == "approved":
-        client.confirm(result.request_id, success=True)
+    # No built-in wait: poll until a human decides or the request expires
+    status = client.check_request(result.request_id)
+    while status.status == "pending":
+        time.sleep(10)
+        status = client.check_request(result.request_id)
+    if status.status == "approved":
+        client.confirm_purchase(result.request_id, success=True)
 elif result.status == "rejected":
     print(f"Rejected: {result.policy_check}")
 \`\`\`
+
+Client methods: \`request_purchase\`, \`check_request\`, \`confirm_purchase\`, \`check_budget\`, \`get_policy\`, \`list_categories\`, \`my_requests\`. The token can also come from the \`LETAGENTPAY_TOKEN\` env var.
 
 ### Decorator Pattern
 
@@ -171,11 +179,11 @@ from letagentpay import LetAgentPay, guard
 
 client = LetAgentPay(token="agt_your_token")
 
-@guard(client, category="groceries")
-def buy_groceries(items: list[str]) -> dict:
-    \"\"\"This function will only execute if the purchase is approved.\"\"\"
-    total = calculate_total(items)
-    return {"items": items, "total": total}
+# The amount comes from the first argument (or pass amount= to @guard)
+@guard(client=client, category="groceries")
+def buy_groceries(amount: float, items: list[str]) -> dict:
+    \"\"\"Runs only if the request is auto-approved; otherwise raises LetAgentPayError.\"\"\"
+    return {"items": items, "total": amount}
 \`\`\`
 
 ## TypeScript SDK
@@ -252,7 +260,7 @@ For Cursor, add to \`.cursor/mcp.json\`:
 }
 \`\`\`
 
-Available MCP tools: \`request_purchase\`, \`check_budget\`, \`list_categories\`, \`my_requests\`, \`list_requests\`, \`confirm_purchase\`.
+Available MCP tools: \`request_purchase\`, \`check_budget\`, \`list_categories\`, \`my_requests\` (status of one request by ID), \`list_requests\`, \`confirm_purchase\`, \`x402_authorize\`, \`x402_report\`, \`x402_budget\`.
 
 ## REST API (curl)
 
@@ -264,7 +272,7 @@ curl -X POST ${siteUrl}/api/v1/agent-api/requests \\
   -d '{"amount": 49.99, "category": "groceries", "merchant_name": "Whole Foods"}'
 
 # List requests (with optional status filter)
-curl ${siteUrl}/api/v1/agent-api/requests?status=pending&limit=20 \\
+curl "${siteUrl}/api/v1/agent-api/requests?status=pending&limit=20" \\
   -H "Authorization: Bearer agt_your_token"
 
 # Check single request status
@@ -298,12 +306,17 @@ Each integration follows the same pattern: wrap \`client.request_purchase()\` as
 
 ## x402 Payment Authorization
 
-LetAgentPay acts as a policy middleware for x402 crypto-micropayments. Agents ask LAP for authorization before making on-chain payments. LAP checks policies, budgets, and limits — but never touches private keys or funds.
+Experimental. Agents ask LAP for authorization before making on-chain x402 payments, then report the tx hash. LAP doesn't sign or send transactions.
+
+- Checks: agent status, allowed chains, category, per-request limit, daily/weekly/monthly limits, total budget, stablecoin depeg.
+- Not applied to x402: velocity, schedule, account-level budget rules, manual approval. Every authorization that passes is \`auto_approved\`.
+- Amount, recipient, network, and tx_hash are reported by the agent. LAP doesn't verify them on-chain.
+- x402 settings (\`allowed_chains\`, \`allowed_domains\`, \`blocked_domains\`, \`max_per_request\`) can't be saved through the policy API yet, so defaults apply: Base and Base Sepolia, any domain.
 
 ### Base URL
 
 \`\`\`
-\${siteUrl}/api/v1/x402
+${siteUrl}/api/v1/x402
 \`\`\`
 
 ### POST /authorize — Request Payment Authorization
@@ -379,7 +392,7 @@ Register an agent wallet address (reference only — LAP never holds keys).
 
 ### POST /wallets/create — Auto-Create Wallet via CDP
 
-Creates a new wallet via Coinbase Developer Platform and registers it automatically. Requires CDP credentials on the server.
+Creates a wallet on Base Sepolia (testnet) in LetAgentPay's Coinbase Developer Platform project and registers it. The keys are controlled by that CDP project, not by the agent, and there is no endpoint to sign with the wallet. Requires CDP credentials on the server.
 
 ### x402 Flow
 
@@ -433,7 +446,7 @@ Even if an agent's own policy allows a purchase, it can still be rejected by acc
 
 When a purchase request goes to \`pending\`, the account owner is notified via all configured channels:
 
-- **Email** — notification with one-click Approve / Reject action links
+- **Email** — notification with a link to a confirmation page with Approve / Reject buttons
 - **Telegram** — bot message with inline Approve / Reject buttons
 - **Browser Push** — native push notification for real-time alerts
 

@@ -34,7 +34,7 @@ console.log(`Remaining: $${budget.remaining}`);
 
 ### `requestPurchase(options)`
 
-Create a purchase request. The policy engine runs 8 deterministic checks (budget, category, per-request limit, schedule, daily/weekly/monthly limits).
+Create a purchase request. The policy engine runs 9 deterministic checks (status, velocity, category, per-request limit, schedule, daily/weekly/monthly limits, budget).
 
 ```typescript
 const result = await client.requestPurchase({
@@ -143,7 +143,7 @@ const sendEmail = guard(
 
 ## x402 Crypto-Micropayments
 
-Authorize on-chain USDC payments via the x402 protocol. Same policy engine, same token — different payment rail.
+Experimental. Ask for authorization before an on-chain USDC payment via the x402 protocol. Same token, but fewer checks than `requestPurchase()` (no velocity, schedule, account rules or manual approval), and amounts are reported by the agent, not verified on-chain.
 
 ```typescript
 const client = new LetAgentPay({ token: "agt_xxx" });

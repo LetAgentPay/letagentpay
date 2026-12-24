@@ -19,7 +19,7 @@ LetAgentPay lets humans define spending policies (budgets, category limits, sche
 - **TypeScript SDK**: \`npm install letagentpay\` — JS/TS integration
 - **MCP Server**: \`npx letagentpay-mcp\` — Claude Desktop, Cursor, OpenClaw
 - **REST API**: Direct HTTP calls for any language/framework
-- **x402 Protocol**: Policy middleware for crypto-micropayments (USDC on Base)
+- **x402 Protocol** (experimental): Authorization for crypto-micropayments (USDC); amounts are agent-reported, not verified on-chain
 - **LangChain**: Custom tool (BaseTool) — see examples/langchain_tool.py
 - **OpenAI Agents SDK**: Function tool (@function_tool) — see examples/openai_agents.py
 - **CrewAI**: CrewAI tool (@tool) — see examples/crewai_agent.py
@@ -31,7 +31,7 @@ LetAgentPay lets humans define spending policies (budgets, category limits, sche
 
 - Full API reference: ${siteUrl}/llms-full.txt
 - Developer docs: ${siteUrl}/developers
-- OpenAPI spec: ${siteUrl}/api/v1/openapi.json
+- OpenAPI spec: ${siteUrl}/openapi.yaml
 `;
 
   return new Response(content, {

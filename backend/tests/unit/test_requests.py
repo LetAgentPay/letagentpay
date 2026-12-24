@@ -244,3 +244,69 @@ class TestRejectRequest:
     async def test_reject_unauthorized(self, client, pending_request):
         resp = await client.post(f"/api/v1/requests/{pending_request.id}/reject")
         assert resp.status_code == 401
+
+
+class TestRefundRequest:
+    """POST /api/v1/requests/{request_id}/refund"""
+
+    async def _failed_request(self, db, agent, amount="1500.00"):
+        req = PurchaseRequest(
+            agent_id=agent.id,
+            amount=Decimal(amount),
+            category="groceries",
+            status="failed",
+            policy_check={"passed": True, "checks": []},
+            expires_at=utcnow(),
+        )
+        db.add(req)
+        agent.spent += req.amount
+        await db.commit()
+        return req
+
+    async def test_refund_failed_request_once(self, auth_client, db, agent):
+        req = await self._failed_request(db, agent)
+
+        listed = await auth_client.get(f"/api/v1/agents/{agent.id}/requests")
+        assert Decimal(listed.json()["items"][0]["refundable_amount"]) == Decimal(
+            "1500.00"
+        )
+
+        resp = await auth_client.post(f"/api/v1/requests/{req.id}/refund")
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "failed"
+        assert Decimal(resp.json()["refunded_amount"]) == Decimal("1500.00")
+
+        again = await auth_client.post(f"/api/v1/requests/{req.id}/refund")
+        assert again.status_code == 400
+
+        await db.refresh(agent)
+        assert agent.spent == Decimal("0.00")
+        detail = await auth_client.get(f"/api/v1/requests/{req.id}")
+        assert detail.json()["refundable_amount"] is None
+        assert Decimal(detail.json()["refunded_amount"]) == Decimal("1500.00")
+
+    async def test_refund_pending_request_fails(
+        self, auth_client, agent, pending_request
+    ):
+        resp = await auth_client.post(f"/api/v1/requests/{pending_request.id}/refund")
+        assert resp.status_code == 400
+
+    async def test_refund_other_account_not_found(self, auth_client, db):
+        from app.models import Account, Agent
+
+        other = Account(email="other@example.com")
+        db.add(other)
+        await db.flush()
+        other_agent = Agent(account_id=other.id, name="Other", budget=Decimal("100"))
+        db.add(other_agent)
+        await db.flush()
+        req = await self._failed_request(db, other_agent, "50.00")
+
+        resp = await auth_client.post(f"/api/v1/requests/{req.id}/refund")
+        assert resp.status_code == 404
+        await db.refresh(other_agent)
+        assert other_agent.spent == Decimal("50.00")
+
+    async def test_refund_unauthorized(self, client, pending_request):
+        resp = await client.post(f"/api/v1/requests/{pending_request.id}/refund")
+        assert resp.status_code == 401

@@ -29,7 +29,10 @@ paths:
         - name: Idempotency-Key
           in: header
           required: false
-          description: Optional idempotency key to prevent duplicate requests (cached for 24 hours)
+          description: |
+            Optional idempotency key to prevent duplicate requests. The response is cached
+            for 24 hours; a retry with the same key returns it. A concurrent request with
+            a key still being processed gets 409. A failed request releases the key.
           schema:
             type: string
       requestBody:
@@ -53,6 +56,8 @@ paths:
                 $ref: "#/components/schemas/Error"
         "401":
           description: Invalid or missing Bearer token
+        "409":
+          description: A request with this Idempotency-Key is still being processed
         "429":
           description: Rate limit exceeded or too many pending requests
 

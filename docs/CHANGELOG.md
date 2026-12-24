@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-24
+
+### Added
+- **Owner refunds** — a Refund button on the request card (`POST /api/v1/requests/{id}/refund`). The owner returns the amount of a `failed` request, or the difference when the agent reported a lower `actual_amount`, to the budget once. Migration `0008` adds the `refunded_amount` column and fills it for requests the previous code refunded automatically
+
+### Fixed
+- **`Idempotency-Key` race** — the key was checked before the row locks and saved after commit, so two concurrent requests with the same key created two purchases. The key is now claimed atomically before processing. A retry while the first request is still running gets 409; if the request fails, the key is released for a retry
+- **Agent tokens were stored in plaintext** — the raw `agt_…` token sat in `agents.token` next to its SHA-256. Only the hash is stored now; the token is shown once, on agent creation and regeneration. Migration `0006` backfills hashes and clears the column. Also fixed: agents created by earlier code had an empty `token_hash` until their first authentication, so some concurrent first requests got 401
+- **x402 report with a Solana signature failed with 500** — the `tx_hash` column held 66 characters, while Solana signatures are 87–88. Migration `0007` widens the column and adds a unique index, so one transaction settles only one authorization. Concurrent reports of the same authorization can no longer apply the budget change twice: the row is locked
+- **The agent could return budget to itself via `confirm`** — `success=false` returned the whole amount, a lower `actual_amount` returned the difference, and a repeated `confirm` was stopped only by a status check without a lock. Agent-reported data no longer lowers spending: `failed` and lower amounts stay counted until the owner clicks Refund; a higher `actual_amount` increases spending by the difference. The status change is one conditional UPDATE, so a repeated or concurrent `confirm` is applied once. x402 `report` no longer reopens a closed authorization. Reconciliation and the Redis rebuild count the same way
+- **Request expiry released the hold more than once** — the background task, the agent's `GET` of a request and approve expired requests independently, so spending could exceed the budget. `pending → expired` is now one conditional UPDATE, and only the call that changed the status releases the hold
+- **Approve / Reject links in emails acted on open** — mail scanners and link previews approved spending without the owner. The link now opens a confirmation page with the amount; the action runs only on button press (POST)
+- **Web Push: SSRF and a blocked backend** — subscriptions accepted any URL and sending ran synchronously on the event loop without a timeout, so a subscription to an unresponsive server hung the whole backend and could reach internal addresses. Only browser push service endpoints (FCM, Mozilla, Apple, Windows) are accepted now, and sending runs off the event loop with a 10 s timeout
+- **Redis could evict spending counters** — with `allkeys-lru`, counters and holds disappeared under memory pressure and limits silently reset. Redis now runs with `maxmemory-policy noeviction`: when full, writes fail and the request gets an error, and `/health` sends a Telegram alert when Redis uses more than 80% of `maxmemory`
+
 ## [1.7.1] - 2026-12-20
 
 ### Fixed

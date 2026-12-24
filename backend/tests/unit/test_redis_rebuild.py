@@ -149,6 +149,40 @@ class TestRebuild:
         spent_keys = [k for k in mock_redis._store if k.startswith("spent:")]
         assert len(spent_keys) > 0
 
+    async def test_agent_reported_amounts_count_until_refund(
+        self, db, mock_redis, agent, account
+    ):
+        """failed and lower actual stay counted until refunded; higher counts."""
+        rows = [
+            ("failed", None, None),  # 100
+            ("failed", None, "100"),  # 0, refunded
+            ("completed", "60", None),  # 100
+            ("completed", "60", "40"),  # 60, difference refunded
+            ("completed", "130", None),  # 130, overspend
+        ]
+        for status, actual, refunded in rows:
+            db.add(
+                PurchaseRequest(
+                    agent_id=agent.id,
+                    amount=Decimal("100.00"),
+                    category="groceries",
+                    status=status,
+                    actual_amount=Decimal(actual) if actual else None,
+                    refunded_amount=Decimal(refunded) if refunded else None,
+                    policy_check={"passed": True, "checks": []},
+                    expires_at=utcnow(),
+                )
+            )
+        await db.commit()
+
+        await _rebuild(db, mock_redis)
+
+        daily = [
+            k for k in mock_redis._store if k.startswith("spent:") and ":daily:" in k
+        ]
+        assert len(daily) == 1
+        assert mock_redis._store[daily[0]] == str(_to_subunits(Decimal("390.00")))
+
     async def test_auto_approved_counts_as_spent(self, db, mock_redis, agent, account):
         req = PurchaseRequest(
             agent_id=agent.id,

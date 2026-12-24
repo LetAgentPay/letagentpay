@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -10,10 +10,12 @@ from app.redis import get_redis
 from app.schemas import PurchaseRequestListItem
 from app.services.request_actions import (
     approve_purchase_request,
+    expire_purchase_request,
+    refund_purchase_request,
+    refundable_amount,
     reject_purchase_request,
 )
-from app.services.spending import remove_account_held, remove_held
-from app.utils import clamp_zero, ensure_utc, utcnow
+from app.utils import ensure_utc, utcnow
 
 router = APIRouter(prefix="/api/v1", tags=["requests"])
 
@@ -83,6 +85,8 @@ async def list_requests(
                     else None
                 ),
                 actual_amount=r.actual_amount,
+                refunded_amount=r.refunded_amount,
+                refundable_amount=refundable_amount(r),
                 receipt_url=r.receipt_url,
                 settlement_method=r.settlement_method,
                 settlement_currency=r.settlement_currency,
@@ -124,6 +128,8 @@ async def get_request(
         "agent_comment": req.agent_comment,
         "status": req.status,
         "actual_amount": req.actual_amount,
+        "refunded_amount": req.refunded_amount,
+        "refundable_amount": refundable_amount(req),
         "receipt_url": req.receipt_url,
         "settlement_method": req.settlement_method,
         "settlement_currency": req.settlement_currency,
@@ -155,24 +161,7 @@ async def approve_request(
     if req.status != "pending":
         raise HTTPException(status_code=400, detail=f"Request is already {req.status}")
     if ensure_utc(req.expires_at) < utcnow():
-        req.status = "expired"
-        # Release hold on expiry
-        await db.execute(
-            update(Agent)
-            .where(Agent.id == req.agent_id)
-            .values(held=clamp_zero(Agent.held - req.amount))
-        )
-        await db.execute(
-            update(Account)
-            .where(Account.id == account.id)
-            .values(account_held=clamp_zero(Account.account_held - req.amount))
-        )
-        await db.commit()
-        redis = get_redis()
-        tz = req.agent.account.timezone
-        req_currency = req.currency or req.agent.account.currency
-        await remove_held(redis, req.agent_id, req.amount, req_currency, tz)
-        await remove_account_held(redis, account.id, req.amount, req_currency, tz)
+        await expire_purchase_request(db, get_redis(), req)
         raise HTTPException(status_code=400, detail="Request has expired")
 
     # Approve — convert hold to spent
@@ -210,3 +199,28 @@ async def reject_request(
     await reject_purchase_request(db, redis, req, account.id)
 
     return {"request_id": req.id, "status": "rejected"}
+
+
+@router.post("/requests/{request_id}/refund")
+async def refund_request(
+    request_id: str,
+    account: Account = Depends(get_current_account),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return to the budget what the agent reported as not spent: the whole
+    amount of a failed purchase or the rest of a lower actual amount."""
+    result = await db.execute(
+        select(PurchaseRequest)
+        .options(joinedload(PurchaseRequest.agent).joinedload(Agent.account))
+        .where(PurchaseRequest.id == request_id)
+    )
+    req = result.scalar_one_or_none()
+    if not req or req.agent.account_id != account.id:
+        raise HTTPException(status_code=404, detail="Request not found")
+    if not await refund_purchase_request(db, get_redis(), req):
+        raise HTTPException(status_code=400, detail="Nothing to refund")
+    return {
+        "request_id": req.id,
+        "status": req.status,
+        "refunded_amount": req.refunded_amount,
+    }

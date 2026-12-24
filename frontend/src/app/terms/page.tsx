@@ -99,7 +99,7 @@ export default function TermsPage() {
             <li>
               Reverse-engineer, decompile, or attempt to extract source code
               from proprietary components of the Service beyond what is available
-              in the open-source repository.
+              in the public source repository.
             </li>
             <li>
               Interfere with the operation of the Service, including
@@ -322,10 +322,10 @@ export default function TermsPage() {
         <section className="mt-10">
           <h2 className="text-xl font-bold">15. Self-hosted deployments</h2>
           <p className="mt-3 leading-relaxed text-muted-foreground">
-            LetAgentPay is available as a self-hosted solution under an
-            open-source license. If you self-host LetAgentPay, these Terms apply
-            only to your use of the hosted version at letagentpay.com.
-            Self-hosted deployments are governed by the applicable open-source
+            LetAgentPay is available as a self-hosted solution under the
+            Business Source License 1.1. If you self-host LetAgentPay, these
+            Terms apply only to your use of the hosted version at
+            letagentpay.com. Self-hosted deployments are governed by that
             license. You are solely responsible for data handling, security, and
             compliance of your self-hosted instance.
           </p>

@@ -2,13 +2,10 @@ FROM node:22-alpine AS builder
 
 WORKDIR /app
 
-COPY package.json package-lock.json ./
+COPY package.json package-lock.json .npmrc ./
 RUN npm ci
 
 COPY . .
-
-# Install enterprise deps if overlay was applied (posthog-js for analytics)
-RUN if grep -q posthog-js src/lib/posthog.ts 2>/dev/null; then npm install posthog-js; fi
 
 ARG NEXT_PUBLIC_SELF_HOSTED=true
 ARG NEXT_PUBLIC_SITE_URL=http://localhost:3000

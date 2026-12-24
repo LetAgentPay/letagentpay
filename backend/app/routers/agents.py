@@ -172,14 +172,9 @@ async def regenerate_token(
     db: AsyncSession = Depends(get_db),
 ):
     """Generate a new API token for the agent. Old token is invalidated immediately."""
-    import secrets as _secrets
-
-    from app.models import hash_token
-
     agent = await get_owner_agent(agent_id, account, db)
-    new_token = f"agt_{_secrets.token_urlsafe(32)}"
-    agent.token = new_token
-    agent.token_hash = hash_token(new_token)  # __init__ not called on update
+    agent.issue_token()
+    agent.legacy_token = None
     await db.commit()
     await db.refresh(agent)
     return _agent_response(agent, show_token=True)

@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -277,8 +278,11 @@ async def report_x402_transaction(
     db: AsyncSession = Depends(get_db),
 ):
     """Post-payment audit report. Agent reports tx_hash after settlement."""
+    # FOR UPDATE serialises concurrent reports of the same authorization
     result = await db.execute(
-        select(PurchaseRequest).where(
+        select(PurchaseRequest)
+        .with_for_update()
+        .where(
             PurchaseRequest.id == body.authorization_id,
             PurchaseRequest.agent_id == agent.id,
             PurchaseRequest.settlement_method == "x402",
@@ -290,21 +294,20 @@ async def report_x402_transaction(
 
     if pr.tx_hash:
         raise HTTPException(status_code=409, detail="Transaction already reported")
+    if pr.status != "auto_approved":
+        raise HTTPException(status_code=409, detail="Authorization is not open")
 
-    # Ensure tx_hash is globally unique (prevent one tx closing multiple authorizations)
-    existing = await db.execute(
-        select(PurchaseRequest).where(
-            PurchaseRequest.tx_hash == body.tx_hash,
-            PurchaseRequest.id != pr.id,
-        )
-    )
-    if existing.scalar_one_or_none():
+    # tx_hash is globally unique (one tx can't close several authorizations);
+    # the unique index enforces it, flush before any side effects.
+    pr.tx_hash = body.tx_hash
+    try:
+        await db.flush()
+    except IntegrityError:
+        await db.rollback()
         raise HTTPException(
             status_code=409,
             detail="Transaction hash already used for another authorization",
         )
-
-    pr.tx_hash = body.tx_hash
     if body.resource_url:
         pr.description = body.resource_url[:2000]
     pr.completed_at = utcnow()

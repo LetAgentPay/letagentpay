@@ -352,6 +352,8 @@ class PurchaseRequestListItem(BaseModel):
     status: str
     rejection_reason: str | None = None
     actual_amount: Decimal | None
+    refunded_amount: Decimal | None = None
+    refundable_amount: Decimal | None = None
     receipt_url: str | None
     settlement_method: str | None = None
     settlement_currency: str | None = None
@@ -382,6 +384,20 @@ class PushSubscribeRequest(BaseModel):
     endpoint: str
     p256dh: str
     auth: str
+
+    @field_validator("endpoint")
+    @classmethod
+    def validate_endpoint(cls, v: str) -> str:
+        from app.services.push import is_allowed_push_endpoint
+
+        if not is_allowed_push_endpoint(v):
+            raise ValueError("Unsupported push service endpoint")
+        return v
+
+
+class PushUnsubscribeRequest(BaseModel):
+    # No allowlist: subscriptions stored before it existed must stay removable
+    endpoint: str
 
 
 # --- Budget Rules ---

@@ -3,6 +3,7 @@ from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
+from sqlalchemy import func, select
 
 from app.models import PurchaseRequest
 from app.utils import utcnow
@@ -280,30 +281,26 @@ class TestConfirmPurchase:
         assert data["status"] == "completed"
         assert data["actual_amount"] == "1450.00"
 
-    async def test_confirm_failed_purchase_refunds_spent(
-        self, client, agent, db, pending_request
-    ):
-        """Confirming a failed purchase should refund spent on agent and account."""
-        from decimal import Decimal
-
-        from sqlalchemy import select
-
+    async def _approve_with_spent(self, db, agent, req):
+        """Simulate approved state: hold converted to spent."""
         from app.models import Account
-        from app.utils import utcnow
 
-        # Simulate approved state: hold converted to spent
-        pending_request.status = "approved"
-        pending_request.reviewed_at = utcnow()
-        agent.held = agent.held - pending_request.amount
-        agent.spent = agent.spent + pending_request.amount
+        req.status = "approved"
+        req.reviewed_at = utcnow()
+        agent.held = agent.held - req.amount
+        agent.spent = agent.spent + req.amount
         account = (
             await db.execute(select(Account).where(Account.id == agent.account_id))
         ).scalar_one()
-        account.account_spent = account.account_spent + pending_request.amount
+        account.account_spent = account.account_spent + req.amount
         await db.commit()
+        return account
 
-        spent_before = agent.spent
-        account_spent_before = account.account_spent
+    async def test_confirm_failed_purchase_keeps_spent(
+        self, client, agent, db, pending_request
+    ):
+        """success=false does not return money: the owner refunds it."""
+        account = await self._approve_with_spent(db, agent, pending_request)
 
         resp = await client.post(
             f"/api/v1/agent-api/requests/{pending_request.id}/confirm",
@@ -311,13 +308,18 @@ class TestConfirmPurchase:
             headers={"Authorization": f"Bearer {agent.token}"},
         )
         assert resp.status_code == 200
-        assert resp.json()["status"] == "failed"
+        assert resp.json() == {
+            "request_id": pending_request.id,
+            "status": "failed",
+            "actual_amount": None,
+        }
 
-        # Verify spent was refunded
         await db.refresh(agent)
         await db.refresh(account)
-        assert agent.spent == spent_before - Decimal("1500.00")
-        assert account.account_spent == account_spent_before - Decimal("1500.00")
+        await db.refresh(pending_request)
+        assert agent.spent == Decimal("1500.00")
+        assert account.account_spent == Decimal("1500.00")
+        assert pending_request.refunded_amount is None
 
     async def test_confirm_pending_request_fails(self, client, agent, pending_request):
         """Cannot confirm a pending request."""
@@ -355,16 +357,12 @@ class TestConfirmPurchase:
         assert data["status"] == "completed"
         assert data["actual_amount"] == "1500.00"
 
-    async def test_confirm_adjusted_amount_updates_spent(
-        self, client, agent, db, pending_request
+    async def test_confirm_lower_amount_keeps_spent(
+        self, client, agent, db, pending_request, mock_redis
     ):
-        """When actual_amount differs from original, agent.spent is adjusted."""
-        pending_request.status = "approved"
-        pending_request.reviewed_at = utcnow()
-        await db.commit()
+        """A lower actual_amount is stored, spent stays at the approved amount."""
+        account = await self._approve_with_spent(db, agent, pending_request)
 
-        original_spent = agent.spent
-        # Original amount is 1500, confirm with 1200 => diff = -300
         resp = await client.post(
             f"/api/v1/agent-api/requests/{pending_request.id}/confirm",
             json={"success": True, "actual_amount": "1200.00"},
@@ -373,10 +371,57 @@ class TestConfirmPurchase:
         assert resp.status_code == 200
         assert resp.json()["actual_amount"] == "1200.00"
 
-        # Verify agent spent was adjusted
         await db.refresh(agent)
-        expected_spent = original_spent + (Decimal("1200.00") - Decimal("1500.00"))
-        assert agent.spent == expected_spent
+        await db.refresh(account)
+        assert agent.spent == Decimal("1500.00")
+        assert account.account_spent == Decimal("1500.00")
+        assert not any(k.startswith("spent:") for k in mock_redis._store)
+
+    async def test_confirm_higher_amount_counts_difference(
+        self, client, agent, db, pending_request, mock_redis
+    ):
+        """A higher actual_amount raises spent and counters by the difference."""
+        from app.services.spending import get_daily_spent
+
+        account = await self._approve_with_spent(db, agent, pending_request)
+
+        resp = await client.post(
+            f"/api/v1/agent-api/requests/{pending_request.id}/confirm",
+            json={"success": True, "actual_amount": "1600.00"},
+            headers={"Authorization": f"Bearer {agent.token}"},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "completed"
+
+        await db.refresh(agent)
+        await db.refresh(account)
+        assert agent.spent == Decimal("1600.00")
+        assert account.account_spent == Decimal("1600.00")
+        daily = await get_daily_spent(
+            mock_redis, agent.id, account.currency, account.timezone
+        )
+        assert daily == Decimal("100.00")
+
+    async def test_repeated_confirm_applies_once(
+        self, client, agent, db, pending_request
+    ):
+        """A second confirm is rejected and does not count the difference again."""
+        await self._approve_with_spent(db, agent, pending_request)
+        url = f"/api/v1/agent-api/requests/{pending_request.id}/confirm"
+        headers = {"Authorization": f"Bearer {agent.token}"}
+
+        first = await client.post(
+            url, json={"success": True, "actual_amount": "1600.00"}, headers=headers
+        )
+        second = await client.post(url, json={"success": False}, headers=headers)
+        assert first.status_code == 200
+        assert second.status_code == 400
+        assert "completed" in second.json()["detail"]
+
+        await db.refresh(agent)
+        await db.refresh(pending_request)
+        assert agent.spent == Decimal("1600.00")
+        assert pending_request.status == "completed"
 
     async def test_confirm_not_found(self, client, agent):
         """Confirming nonexistent request returns 404."""
@@ -573,6 +618,43 @@ class TestIdempotency:
 
         assert resp1.json()["request_id"] != resp2.json()["request_id"]
 
+    async def test_key_in_progress_returns_409(self, client, db, agent, mock_redis):
+        """A concurrent request holding the key gets 409, nothing is created."""
+        mock_redis._store[f"idempotency:{agent.id}:busy-key"] = "processing"
+        resp = await client.post(
+            "/api/v1/agent-api/requests",
+            json={"amount": "100.00", "category": "groceries"},
+            headers={
+                "Authorization": f"Bearer {agent.token}",
+                "Idempotency-Key": "busy-key",
+            },
+        )
+        assert resp.status_code == 409
+        assert "still being processed" in resp.json()["detail"]
+        count = await db.scalar(select(func.count()).select_from(PurchaseRequest))
+        assert count == 0
+
+    async def test_failed_request_releases_key(self, client, agent, mock_redis):
+        """An error during processing frees the key so the client can retry."""
+        headers = {
+            "Authorization": f"Bearer {agent.token}",
+            "Idempotency-Key": "retry-key",
+        }
+        body = {"amount": "100.00", "category": "groceries"}
+
+        resp1 = await client.post(
+            "/api/v1/agent-api/requests",
+            json={**body, "currency": "EUR"},  # account currency is USD → 400
+            headers=headers,
+        )
+        assert resp1.status_code == 400
+        assert f"idempotency:{agent.id}:retry-key" not in mock_redis._store
+
+        resp2 = await client.post(
+            "/api/v1/agent-api/requests", json=body, headers=headers
+        )
+        assert resp2.status_code == 201
+
 
 class TestPendingRequestLimit:
     """Pending request limit on POST /api/v1/agent-api/requests"""
@@ -664,3 +746,45 @@ class TestNullByteRejection:
             headers={"Authorization": f"Bearer {agent.token}"},
         )
         assert resp.status_code == 200
+
+
+class TestRedisOutOfMemory:
+    """Redis runs with noeviction: at maxmemory every write fails with OOM.
+
+    The purchase path must fail closed: error response, nothing approved.
+    """
+
+    async def _post(self, client, agent):
+        return await client.post(
+            "/api/v1/agent-api/requests",
+            json={"amount": "100.00", "category": "groceries"},
+            headers={"Authorization": f"Bearer {agent.token}"},
+        )
+
+    async def test_oom_on_counter_write_does_not_approve(
+        self, client, db, agent, mock_redis
+    ):
+        from redis.exceptions import OutOfMemoryError
+
+        mock_redis.incrby.side_effect = OutOfMemoryError("OOM command not allowed")
+
+        resp = await self._post(client, agent)
+
+        assert resp.status_code == 500
+        await db.rollback()  # get_db closes the session without commit
+        count = await db.execute(select(func.count()).select_from(PurchaseRequest))
+        assert count.scalar() == 0
+        await db.refresh(agent)
+        assert agent.spent == 0
+
+    async def test_oom_on_rate_limit_fails_before_policy(
+        self, client, db, agent, mock_redis
+    ):
+        from redis.exceptions import OutOfMemoryError
+
+        mock_redis.eval.side_effect = OutOfMemoryError("OOM command not allowed")
+
+        resp = await self._post(client, agent)
+
+        assert resp.status_code == 500
+        mock_redis.incrby.assert_not_called()

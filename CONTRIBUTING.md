@@ -39,6 +39,13 @@ make lint         # Linters (ruff, mypy, eslint)
 make format       # Auto-format code
 ```
 
+Integration tests in `backend/tests/integration/` include concurrency checks (no overspend under parallel purchase requests) that need a real PostgreSQL; they are skipped unless `TEST_POSTGRES_URL` is set. The schema of that database is dropped and recreated, so use a separate database whose name contains `test`:
+
+```bash
+docker compose exec postgres createdb -U letagentpay letagentpay_test
+cd backend && TEST_POSTGRES_URL=postgresql+asyncpg://letagentpay:letagentpay@localhost:5434/letagentpay_test pytest tests/integration -v
+```
+
 ## Making Changes
 
 ### Branch Naming
@@ -91,7 +98,7 @@ See [docs/architecture.md](docs/architecture.md) for a system overview.
 
 - **Core is self-contained** — everything in `backend/app/` and `frontend/src/` works without enterprise modules
 - **Enterprise is optional** — `backend/ee/` is loaded dynamically, core never imports from it
-- **Policy engine is the heart** — `backend/app/services/policy_engine.py` runs 8 validation checks on every purchase request
+- **Policy engine is the heart** — `backend/app/services/policy_engine.py` runs 9 validation checks on every purchase request
 
 ### What Goes Where
 

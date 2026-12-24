@@ -52,15 +52,15 @@ Get your agent token at [letagentpay.com](https://letagentpay.com) or from your 
 | `list_requests` | List purchase requests with optional status filter |
 | `confirm_purchase` | Confirm purchase completion (or failure) |
 
-### x402 Crypto-Micropayments
+### x402 Crypto-Micropayments (experimental)
 
 | Tool | Description |
 |------|-------------|
-| `x402_authorize` | Authorize an on-chain USDC payment (checks budget, chain, domain) |
+| `x402_authorize` | Ask for authorization before an on-chain USDC payment |
 | `x402_report` | Report a completed transaction (tx_hash for audit) |
 | `x402_budget` | View x402 budget, allowed chains, wallets |
 
-Every request goes through deterministic policy checks: agent status, velocity (requests/minute, /hour — runaway-loop guard), category, per-request limit, schedule, daily/weekly/monthly limits, total budget, chain whitelist, domain filter, and stablecoin depeg protection.
+Purchase requests go through 9 deterministic policy checks: agent status, velocity (requests/minute, /hour — runaway-loop guard), category, per-request limit, schedule, daily/weekly/monthly limits, total budget. x402 authorizations run a smaller set: agent status, allowed chains (Base and Base Sepolia), category, per-request and daily/weekly/monthly limits, total budget, and stablecoin depeg protection. x402 amounts are reported by the agent and not verified on-chain.
 
 ## Environment Variables
 

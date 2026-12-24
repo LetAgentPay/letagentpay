@@ -15,6 +15,8 @@ services:
 
   redis:
     image: redis:7-alpine
+    # Never evict: an evicted spending counter reads as 0 and resets limits
+    command: redis-server --maxmemory-policy noeviction
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s

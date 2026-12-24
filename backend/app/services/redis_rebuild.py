@@ -21,8 +21,9 @@ from app.services.spending import DAILY_TTL, MONTHLY_TTL, WEEKLY_TTL, _to_subuni
 
 logger = logging.getLogger(__name__)
 
-# Statuses that contribute to "spent" counters
-_SPENT_STATUSES = ("approved", "auto_approved", "completed")
+# Statuses that contribute to "spent" counters (failed stays counted until
+# the owner refunds it, see PurchaseRequest.counted_amount)
+_SPENT_STATUSES = ("approved", "auto_approved", "completed", "failed")
 # Statuses that contribute to "hold" counters
 _HOLD_STATUSES = ("pending",)
 
@@ -99,7 +100,7 @@ async def _rebuild(db: AsyncSession, redis) -> dict:
 
         for req in requests:
             req_currency = req.currency or currency
-            amount_subunits = _to_subunits(req.amount)
+            amount_subunits = _to_subunits(req.counted_amount)
 
             # Determine the time of the request in account timezone
             req_daily, req_weekly, req_monthly = _time_keys(req.created_at, tz)

@@ -9,7 +9,7 @@ import { api, ApiError } from "@/lib/api";
 import { formatMoney } from "@/lib/format";
 import { track } from "@/lib/ee-hooks";
 import { toast } from "sonner";
-import { Check, ExternalLink, Link2, X } from "lucide-react";
+import { Check, ExternalLink, Link2, Undo2, X } from "lucide-react";
 
 function getTxExplorerUrl(txHash: string): string {
   // Default to Base (Basescan); can be extended with chain info later
@@ -40,17 +40,21 @@ export const RequestCard = memo(function RequestCard({ request: req, currency, o
   const reqCurrency = req.currency || currency;
   const [loading, setLoading] = useState(false);
 
-  async function handleAction(action: "approve" | "reject") {
+  async function handleAction(action: "approve" | "reject" | "refund") {
     setLoading(true);
     try {
-      if (action === "approve") {
-        await api.approveRequest(req.id);
+      if (action === "refund") {
+        await api.refundRequest(req.id);
       } else {
-        await api.rejectRequest(req.id);
+        if (action === "approve") {
+          await api.approveRequest(req.id);
+        } else {
+          await api.rejectRequest(req.id);
+        }
+        track("request_reviewed", { action, category: req.category });
+        const count = parseInt(localStorage.getItem("review_count") || "0", 10);
+        localStorage.setItem("review_count", String(count + 1));
       }
-      track("request_reviewed", { action, category: req.category });
-      const count = parseInt(localStorage.getItem("review_count") || "0", 10);
-      localStorage.setItem("review_count", String(count + 1));
       onUpdate();
     } catch (err) {
       toast.error(
@@ -110,7 +114,12 @@ export const RequestCard = memo(function RequestCard({ request: req, currency, o
                 )}
               </span>
               {req.actual_amount && req.actual_amount !== req.amount && (
-                <span>Actual: {formatMoney(parseFloat(req.actual_amount), reqCurrency)}</span>
+                <span className={parseFloat(req.actual_amount) > parseFloat(req.amount) ? "text-destructive" : undefined}>
+                  Actual: {formatMoney(parseFloat(req.actual_amount), reqCurrency)}
+                </span>
+              )}
+              {req.refunded_amount && (
+                <span>Refunded: {formatMoney(parseFloat(req.refunded_amount), reqCurrency)}</span>
               )}
               {req.receipt_url && (
                 <a
@@ -167,6 +176,20 @@ export const RequestCard = memo(function RequestCard({ request: req, currency, o
               <X className="h-4 w-4" />
             </Button>
           </div>
+        )}
+
+        {req.refundable_amount && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 shrink-0"
+            title="The agent reported this money as not spent. Return it to the budget."
+            onClick={() => handleAction("refund")}
+            disabled={loading}
+          >
+            <Undo2 className="h-4 w-4" />
+            Refund {formatMoney(parseFloat(req.refundable_amount), reqCurrency)}
+          </Button>
         )}
       </CardContent>
     </Card>

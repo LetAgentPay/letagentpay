@@ -330,7 +330,7 @@ Categories are user-defined strings. There is no fixed set mandated by the speci
 
 ### 12.3 Custom check rules
 
-Implementations MAY add custom check rules. Custom rules MUST be evaluated after the standard 10 checks and MUST use a namespaced rule identifier (e.g. `custom:geo_fence`).
+Implementations MAY add custom check rules. Custom rules MUST be evaluated after the standard checks of Section 9 and MUST use a namespaced rule identifier (e.g. `custom:geo_fence`).
 
 ### 12.4 x402 Settlement Policy
 
@@ -422,7 +422,7 @@ This policy says:
 
 An implementation is **ASPS-conformant** if it:
 1. Accepts Policy objects as defined in Section 3
-2. Evaluates the 10 standard checks in the specified order (Section 9), with velocity short-circuit and suppression behaviors as permitted in Sections 9 and 9.1
+2. Evaluates the standard checks in the order specified in Section 9 (nine agent-level checks, then account-level budget rules), with velocity short-circuit and suppression behaviors as permitted in Sections 9 and 9.1
 3. Produces Check Result objects as defined in Section 8
 4. Implements fund holding as defined in Section 10
 5. Ignores unknown fields in Policy objects (forward compatibility)

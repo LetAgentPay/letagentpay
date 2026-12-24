@@ -167,6 +167,30 @@ describe("RequestCard", () => {
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
+  it("refund button returns the refundable amount and calls onUpdate", async () => {
+    const user = userEvent.setup();
+    const onUpdate = vi.fn();
+    render(
+      <RequestCard
+        request={mockRequest({ status: "failed", refundable_amount: "42.50" })}
+        currency="USD" onUpdate={onUpdate}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: /Refund \$42\.50/ }));
+    await waitFor(() => expect(onUpdate).toHaveBeenCalled());
+  });
+
+  it("shows refunded amount instead of the refund button", () => {
+    render(
+      <RequestCard
+        request={mockRequest({ status: "failed", refunded_amount: "42.50", refundable_amount: null })}
+        currency="USD" onUpdate={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Refunded: $42.50")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
   it("buttons disabled while loading", async () => {
     const user = userEvent.setup();
     // Use a slow handler to keep loading state

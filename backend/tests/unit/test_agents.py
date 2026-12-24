@@ -1,5 +1,9 @@
 from decimal import Decimal
 
+from sqlalchemy import select, text
+
+from app.models import Agent, hash_token
+
 
 class TestCreateAgent:
     async def test_create_agent(self, auth_client, account):
@@ -390,3 +394,99 @@ class TestRegenerateToken:
         token = resp.json()["token"]
         assert token.startswith("agt_")
         assert token != "agt_••••••••••••"
+
+
+class TestTokenStorage:
+    """Only the token hash is stored; the raw token is shown once."""
+
+    async def test_create_persists_only_hash(self, auth_client, db):
+        resp = await auth_client.post("/api/v1/agents", json={"name": "Hashed"})
+        assert resp.status_code == 201
+        token, agent_id = resp.json()["token"], resp.json()["id"]
+
+        row = (
+            await db.execute(
+                text("SELECT token, token_hash FROM agents WHERE id = :id"),
+                {"id": agent_id},
+            )
+        ).one()
+        assert row.token is None
+        assert row.token_hash == hash_token(token)
+
+        auth = await auth_client.get(
+            "/api/v1/agent-api/budget", headers={"Authorization": f"Bearer {token}"}
+        )
+        assert auth.status_code == 200
+
+        # Later reads only show the mask
+        get = await auth_client.get(f"/api/v1/agents/{agent_id}")
+        assert get.json()["token"] == "agt_••••••••••••"
+
+    async def test_regenerate_persists_only_hash(self, auth_client, db, agent):
+        resp = await auth_client.post(f"/api/v1/agents/{agent.id}/regenerate-token")
+        new_token = resp.json()["token"]
+        row = (
+            await db.execute(
+                text("SELECT token, token_hash FROM agents WHERE id = :id"),
+                {"id": agent.id},
+            )
+        ).one()
+        assert row.token is None
+        assert row.token_hash == hash_token(new_token)
+
+    async def test_legacy_plaintext_row_migrated_on_first_use(self, client, db, agent):
+        """A row written by pre-0006 code (plaintext, no hash) still authenticates
+        once, then holds only the hash."""
+        await db.execute(
+            text("UPDATE agents SET token = :t, token_hash = NULL WHERE id = :id"),
+            {"t": "agt_legacy", "id": agent.id},
+        )
+        await db.commit()
+        await db.refresh(agent)  # shared test session: drop the stale identity
+
+        resp = await client.get(
+            "/api/v1/agent-api/budget", headers={"Authorization": "Bearer agt_legacy"}
+        )
+        assert resp.status_code == 200
+
+        stored = (
+            await db.execute(
+                select(Agent.legacy_token, Agent.token_hash).where(Agent.id == agent.id)
+            )
+        ).one()
+        assert stored.legacy_token is None
+        assert stored.token_hash == hash_token("agt_legacy")
+
+    async def test_legacy_row_backfilled_concurrently_still_authenticates(
+        self, client, db, agent, monkeypatch
+    ):
+        """Hash lookup misses, a parallel request backfills the hash, then the
+        plaintext lookup misses too: the repeated hash lookup must find it."""
+        await db.execute(
+            text("UPDATE agents SET token = :t, token_hash = NULL WHERE id = :id"),
+            {"t": "agt_race", "id": agent.id},
+        )
+        await db.commit()
+        await db.refresh(agent)
+
+        original_execute = db.execute
+        calls = 0
+
+        async def racing_execute(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            result = await original_execute(*args, **kwargs)
+            if calls == 1:  # right after the first hash lookup missed
+                await original_execute(
+                    text(
+                        "UPDATE agents SET token_hash = :h, token = NULL WHERE id = :id"
+                    ),
+                    {"h": hash_token("agt_race"), "id": agent.id},
+                )
+            return result
+
+        monkeypatch.setattr(db, "execute", racing_execute)
+        resp = await client.get(
+            "/api/v1/agent-api/budget", headers={"Authorization": "Bearer agt_race"}
+        )
+        assert resp.status_code == 200

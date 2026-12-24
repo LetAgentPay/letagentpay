@@ -23,7 +23,7 @@ class TestSubscribe:
         resp = await auth_client.post(
             "/api/v1/push/subscribe",
             json={
-                "endpoint": "https://push.example.com/sub/abc",
+                "endpoint": "https://fcm.googleapis.com/sub/abc",
                 "p256dh": "test-p256dh-key",
                 "auth": "test-auth-key",
             },
@@ -39,11 +39,11 @@ class TestSubscribe:
             select(PushSubscription).where(PushSubscription.account_id == account.id)
         )
         sub = result.scalar_one()
-        assert sub.endpoint == "https://push.example.com/sub/abc"
+        assert sub.endpoint == "https://fcm.googleapis.com/sub/abc"
         assert sub.p256dh == "test-p256dh-key"
 
     async def test_subscribe_upsert(self, auth_client, account, db):
-        endpoint = "https://push.example.com/sub/dup"
+        endpoint = "https://fcm.googleapis.com/sub/dup"
         await auth_client.post(
             "/api/v1/push/subscribe",
             json={"endpoint": endpoint, "p256dh": "key1", "auth": "auth1"},
@@ -64,11 +64,18 @@ class TestSubscribe:
         assert len(subs) == 1
         assert subs[0].p256dh == "key2"
 
+    async def test_subscribe_rejects_internal_endpoint(self, auth_client, account):
+        resp = await auth_client.post(
+            "/api/v1/push/subscribe",
+            json={"endpoint": "http://backend:8000/x", "p256dh": "k", "auth": "a"},
+        )
+        assert resp.status_code == 422
+
     async def test_subscribe_unauthorized(self, client):
         resp = await client.post(
             "/api/v1/push/subscribe",
             json={
-                "endpoint": "https://push.example.com/sub/x",
+                "endpoint": "https://fcm.googleapis.com/sub/x",
                 "p256dh": "k",
                 "auth": "a",
             },
@@ -78,7 +85,7 @@ class TestSubscribe:
 
 class TestUnsubscribe:
     async def test_unsubscribe(self, auth_client, account, db):
-        endpoint = "https://push.example.com/sub/del"
+        endpoint = "https://fcm.googleapis.com/sub/del"
         await auth_client.post(
             "/api/v1/push/subscribe",
             json={"endpoint": endpoint, "p256dh": "k", "auth": "a"},
@@ -91,12 +98,30 @@ class TestUnsubscribe:
         assert resp.status_code == 200
         assert resp.json()["message"] == "Unsubscribed"
 
+    async def test_unsubscribe_legacy_endpoint(self, auth_client, account, db):
+        """Subscriptions stored before the allowlist can still be removed."""
+        from app.models import PushSubscription
+
+        endpoint = "https://push.example.com/legacy"
+        db.add(
+            PushSubscription(
+                account_id=account.id, endpoint=endpoint, p256dh="k", auth="a"
+            )
+        )
+        await db.commit()
+        resp = await auth_client.request(
+            "DELETE",
+            "/api/v1/push/subscribe",
+            json={"endpoint": endpoint, "p256dh": "k", "auth": "a"},
+        )
+        assert resp.status_code == 200
+
     async def test_unsubscribe_not_found(self, auth_client, account):
         resp = await auth_client.request(
             "DELETE",
             "/api/v1/push/subscribe",
             json={
-                "endpoint": "https://nonexistent.example.com",
+                "endpoint": "https://fcm.googleapis.com/fcm/send/nonexistent",
                 "p256dh": "k",
                 "auth": "a",
             },

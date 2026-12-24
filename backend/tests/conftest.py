@@ -233,6 +233,7 @@ def mock_redis():
     redis.exists = AsyncMock(side_effect=_exists)
     redis.publish = AsyncMock(side_effect=_publish)
     redis.eval = AsyncMock(side_effect=_eval)
+    redis.info = AsyncMock(return_value={"used_memory": 0, "maxmemory": 0})
     redis.scan_iter = _scan_iter  # async generator, not AsyncMock
     redis.pipeline = _pipeline
     redis._store = store  # expose for assertions

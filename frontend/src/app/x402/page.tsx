@@ -6,7 +6,7 @@ import { PublicFooter } from "@/components/public-footer";
 export const metadata: Metadata = {
   title: "Spending policies for x402 agent wallets — LetAgentPay",
   description:
-    "Your agent has a wallet on x402. Decide when it opens. Per-domain limits, chain allowlists, depeg protection — all under one budget shared with fiat.",
+    "Experimental x402 authorization API: your agent asks LetAgentPay before it pays in USDC. Category and spending limits, agent budget, depeg check.",
 };
 
 export default function X402Page() {
@@ -17,7 +17,7 @@ export default function X402Page() {
       {/* Hero */}
       <section className="mx-auto max-w-4xl px-4 py-20 text-center">
         <p className="text-sm font-medium uppercase tracking-wider text-primary">
-          x402 · USDC on Base · Live today
+          x402 · USDC · Experimental
         </p>
         <h1 className="mt-3 text-4xl font-bold tracking-tight sm:text-5xl">
           Your agent has a wallet on x402.
@@ -26,8 +26,10 @@ export default function X402Page() {
         </h1>
         <p className="mx-auto mt-6 max-w-2xl text-lg text-muted-foreground">
           x402 gives agents the ability to pay servers directly with USDC.
-          LetAgentPay is the policy layer in front of that wallet — chain
-          allowlists, per-domain caps, category budgets, depeg protection.
+          LetAgentPay adds a policy check the agent calls before it pays —
+          categories, per-request and daily/weekly/monthly limits, depeg
+          protection. Experimental: amounts are reported by the agent and not
+          verified on-chain.
         </p>
         <div className="mt-10 flex flex-col items-center justify-center gap-4 sm:flex-row">
           <Link
@@ -44,7 +46,7 @@ export default function X402Page() {
           </Link>
         </div>
         <p className="mt-6 text-xs text-muted-foreground">
-          Coinbase CDP wallets · Basescan tx links · Same engine for fiat and crypto
+          Basescan tx links · Agent-reported amounts · Test on Base Sepolia
         </p>
       </section>
 
@@ -64,7 +66,7 @@ export default function X402Page() {
               {
                 step: "2",
                 title: "Authorize via LAP",
-                desc: "Agent calls /x402/authorize with chain, domain, amount. Engine checks budget, allowlists, depeg.",
+                desc: "Agent calls /x402/authorize with amount, network, recipient, and resource URL. LAP checks category, limits, budget, depeg.",
               },
               {
                 step: "3",
@@ -74,7 +76,7 @@ export default function X402Page() {
               {
                 step: "4",
                 title: "Report and reconcile",
-                desc: "Agent reports tx_hash. LAP corrects budget if actual differs from authorized. Full audit.",
+                desc: "Agent reports tx_hash and, optionally, the actual amount. LAP records both as reported — nothing is checked on-chain.",
               },
             ].map((item) => (
               <div key={item.step} className="space-y-2">
@@ -104,42 +106,40 @@ export default function X402Page() {
 client = LetAgentPay(token="agt_...")
 
 auth = client.x402.authorize(
-    chain="base",
-    domain="api.example.com",
-    amount_usdc="0.50",
+    amount_usd=0.50,
+    asset="USDC",
+    network="eip155:84532",  # Base Sepolia
+    pay_to="0xRecipient...",
+    resource_url="https://api.example.com/premium",
     category="api",
-    description="Premium endpoint, 1 call",
 )
 
-if auth.status == "approved":
-    # settle on-chain
+if auth.authorized:
+    # settle on-chain with the agent's own wallet
     tx_hash = wallet.send_usdc(
-        to=auth.recipient,
-        amount=auth.authorized_amount,
+        to="0xRecipient...",
+        amount="0.50",
     )
     client.x402.report(
-        request_id=auth.request_id,
+        authorization_id=auth.authorization_id,
         tx_hash=tx_hash,
-    )`}</code>
+    )
+else:
+    print(auth.reason)  # e.g. DAILY_BUDGET_EXCEEDED`}</code>
               </pre>
             </div>
             <div className="rounded-lg border bg-background p-6">
               <h3 className="font-semibold">Policy in plain English</h3>
               <pre className="mt-3 overflow-x-auto rounded bg-muted p-4 text-xs">
-                <code>{`Allow x402 settlements on Base only.
-Block .onion domains and any domain
-not in (api.openai.com, api.replicate.com,
-api.example.com).
+                <code>{`Only allow the "api" category.
 
-Max $0.10 per request, $5/day total
-for the "api" category.
-
-Reject any stablecoin trading more than
-1% off peg at the time of authorization.`}</code>
+Max $0.10 per request, $5 per day.`}</code>
               </pre>
               <p className="mt-3 text-xs text-muted-foreground">
                 Claude converts this to enforceable JSON policy with
-                preview and confirmation before save.
+                preview and confirmation before save. The depeg check is
+                built in. Chain and domain allowlists can&apos;t be configured
+                yet.
               </p>
             </div>
           </div>
@@ -155,28 +155,20 @@ Reject any stablecoin trading more than
           <div className="mt-12 grid gap-8 sm:grid-cols-2">
             {[
               {
-                title: "Chain and domain allowlists",
-                desc: "Restrict settlements to chains you trust and merchants you've approved. Wildcard or exact match.",
-              },
-              {
-                title: "Per-category budgets",
-                desc: "Same budget engine as fiat. APIs, data, infra — different limits per category, all under one cap.",
+                title: "Category and spending limits",
+                desc: "Allowed and blocked categories, per-request limit, daily/weekly/monthly caps, and the agent's total budget.",
               },
               {
                 title: "Depeg detection",
                 desc: "Live exchange rate (Coinbase + CoinGecko). Stablecoin off peg by >1% blocks the authorization.",
               },
               {
-                title: "Settlement reconciliation",
-                desc: "If actual_amount differs from authorized, the engine corrects budget and prevents tx_hash reuse.",
+                title: "Reported settlements",
+                desc: "The agent reports tx_hash and the actual amount; the budget follows the reported amount. One tx_hash closes one authorization.",
               },
               {
-                title: "CDP wallet provisioning",
-                desc: "Optional — let LAP provision Coinbase CDP wallets per agent, so the wallet itself is governed.",
-              },
-              {
-                title: "Unified with fiat",
-                desc: "Switch a flow from x402 to Stripe (or vice versa) without touching governance. One source of truth.",
+                title: "Not the full engine yet",
+                desc: "x402 skips velocity, schedule, account rules, and manual approval: every authorization that passes is auto-approved.",
               },
             ].map((item) => (
               <div key={item.title} className="space-y-2">
@@ -196,7 +188,7 @@ Reject any stablecoin trading more than
           </h2>
           <p className="mt-3 text-muted-foreground">
             Free during early access. Magic-link signup, no credit card. Test
-            on Base Sepolia before mainnet.
+            on Base Sepolia.
           </p>
           <div className="mt-8 flex flex-col items-center justify-center gap-4 sm:flex-row">
             <Link

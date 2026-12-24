@@ -10,7 +10,7 @@ All requests require a Bearer token in the header:
 Authorization: Bearer agt_xxxxxxxxxxxxx
 ```
 
-The token is created when the agent is set up and is available on the connection page.
+The token is shown once — when the agent is created or its token is regenerated; only its hash is stored. A lost token can't be recovered, only regenerated.
 
 ## Base URL
 
@@ -58,6 +58,8 @@ For local development: `http://localhost:8000/api/v1/agent-api`
 ```
 
 **Velocity throttling.** When the agent's policy sets `requests_per_minute` or `requests_per_hour` and the limit is exceeded, the response has `status: "rejected"` and `policy_check.checks` includes `velocity_limit` with `result: "fail"`. Subsequent rejected requests within the same window do **not** create new audit records — the response carries the same `request_id` as the first rejection in the window, protecting the audit log from runaway-loop spam. See [ASPS spec § 9.1](agent_spending_policy_spec.md#91-suppression-of-repeated-velocity-rejections).
+
+**Idempotency-Key.** The optional header protects against duplicates on retries. The first request with a key creates the purchase request, and its response is kept for 24 hours: a retry with the same key returns the same response (same `request_id`) and creates nothing. While the first request is still being processed, a concurrent request with the same key gets `409` — retry it later. If the request fails (4xx/5xx), the key is released and can be sent again. Keys are scoped to the agent.
 
 **Examples:**
 
@@ -171,7 +173,15 @@ Called by the agent after the purchase has been approved (status `approved` or `
 }
 ```
 
-If `actual_amount` differs from the requested amount, the agent's balance is adjusted automatically.
+Data reported by the agent never decreases spending automatically:
+
+| What the agent sends | Status | What happens to `spent` |
+|---|---|---|
+| `success: true`, no `actual_amount` or `actual_amount` not above the approved amount | `completed` | Stays at the approved amount. `actual_amount` is stored; the owner can return the difference with the Refund button in the dashboard |
+| `success: true`, `actual_amount` above the approved amount | `completed` | Grows by the difference: the higher amount counts. The owner sees the actual amount in the dashboard |
+| `success: false` | `failed` | Unchanged. The owner returns the money with the Refund button in the dashboard |
+
+A request can be confirmed once: the status changes in one conditional UPDATE, and a repeated or concurrent call gets `400` and changes nothing.
 
 ---
 
@@ -238,7 +248,7 @@ The actual list depends on which categories the account owner has configured.
 
 ## x402 Payment Authorization
 
-LetAgentPay acts as policy middleware for x402 crypto-micropayments. The agent asks LAP for authorization before making an on-chain payment, then reports the transaction hash for audit. LAP never touches private keys or funds.
+Experimental authorization API for x402 crypto-micropayments. The agent asks LAP for authorization before making an on-chain payment, then reports the transaction hash. The amount, recipient and tx hash are reported by the agent; LAP doesn't verify them on-chain. LAP doesn't sign or send transactions.
 
 **Base URL:** `https://api.letagentpay.com/api/v1/x402`
 
@@ -283,7 +293,7 @@ After paying, the agent reports the transaction hash for audit logging.
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `authorization_id` | string | yes | ID from authorize response |
-| `tx_hash` | string | yes | On-chain transaction hash |
+| `tx_hash` | string | yes | Transaction hash: EVM (`0x` + 64 hex) or Solana signature (87–88 base58 chars). One hash settles one authorization; reuse returns `409` |
 | `actual_amount_usd` | number | no | Actual USD amount |
 | `resource_url` | string | no | Resource URL accessed |
 
@@ -334,7 +344,7 @@ Returns all registered wallets for the agent.
 | `rejected` | Rejected (by policy or by a human) |
 | `expired` | Timed out waiting for approval (30 minutes) |
 | `completed` | Purchase completed (confirmed by the agent) |
-| `failed` | Purchase failed (reported by the agent) |
+| `failed` | Purchase failed (reported by the agent). The amount stays in spending until the owner returns it |
 
 ## Error codes
 
@@ -344,4 +354,5 @@ Returns all registered wallets for the agent.
 | 401 | Invalid or missing token |
 | 403 | Agent is paused |
 | 404 | Request not found |
+| 409 | A request with this `Idempotency-Key` is still being processed; x402: transaction already reported, `tx_hash` already used, or the authorization is no longer open (for example, confirmed as failed) |
 | 422 | Validation error (required fields missing) |
