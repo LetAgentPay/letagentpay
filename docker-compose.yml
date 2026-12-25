@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16.16-alpine
     environment:
       POSTGRES_DB: letagentpay
       POSTGRES_USER: letagentpay
@@ -14,7 +14,7 @@ services:
       retries: 5
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine
     # Never evict: an evicted spending counter reads as 0 and resets limits
     command: redis-server --maxmemory-policy noeviction
     healthcheck:

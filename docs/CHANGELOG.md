@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-24
+
+### Improved
+- **PostgreSQL and Redis are updated and pinned** — `postgres:16.16-alpine` and `redis:7.4.12-alpine` replace floating tags, which kept a server on the first image it had pulled. This closes known vulnerabilities; data and storage format do not change. The database and Redis containers restart during the update
+
 ## [1.8.0] - 2026-12-24
 
 ### Added
